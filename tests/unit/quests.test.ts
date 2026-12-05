@@ -50,3 +50,18 @@ test('daily golden-star bonus unlocks only after claiming three tasks',()=>{
   }
   assert.equal(bonus().progress,3);assert.equal(bonus().complete,true);assert.equal(bonus().reward,20);
 });
+
+test('moves beyond the daily target are not stored and old events are pruned',async()=>{
+  const {recordQuestEvent,pruneQuestEvents}=await import('../../src/domain/quests/quests.ts');
+  let events=[] as ReturnType<typeof addQuestEvent>;
+  for(let i=0;i<500;i++)events=recordQuestEvent(events,{id:`m-${i}`,kind:'move',at:'2026-11-14T10:00:00Z'});
+  assert.equal(events.length,20);
+  events=recordQuestEvent(events,{id:'w',kind:'solitaire-win',at:'2026-11-14T10:00:00Z'});
+  assert.equal(events.length,21);
+  assert.equal(pruneQuestEvents(events,new Date('2026-11-16T10:00:00Z')).length,21);
+  assert.equal(pruneQuestEvents(events,new Date('2026-12-05T10:00:00Z')).length,0);
+});
+test('hidden-object wins count toward minigame milestones',()=>{
+  const ledger=record(emptyLedger(),{id:'mini-hidden-1',type:'earn',amount:5,reason:'x'});
+  assert.equal(quests(ledger,0).find(q=>q.id==='first-memory')!.complete,true);
+});

@@ -65,7 +65,7 @@ export function DraggableCard({card,width,height,cardStyle='illustrated',back='f
         longHoldTimer.current=null;
         longHeld.current=true;
         callbacks.current.onLongHold?.();
-      },1100);
+      },500);
     },
     onPanResponderMove:(_,g)=>{
       if(Math.abs(g.dx)>5||Math.abs(g.dy)>5)clearLongHold();
@@ -87,6 +87,8 @@ export function DraggableCard({card,width,height,cardStyle='illustrated',back='f
         if(now-lastTap.current<320&&callbacks.current.onDoubleTap){
           if(tapTimer.current)clearTimeout(tapTimer.current);
           tapTimer.current=null;lastTap.current=0;callbacks.current.onDoubleTap();
+        }else if(!callbacks.current.onDoubleTap){
+          callbacks.current.onTap(); // No double tap to wait for, so respond at once.
         }else{
           lastTap.current=now;
           if(tapTimer.current)clearTimeout(tapTimer.current);

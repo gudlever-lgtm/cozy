@@ -3,7 +3,7 @@ import type {Ledger} from '../rewards/ledger';
 export const solitaireModes = [
   {id:'classic',title:'Klondike · Ét kort',description:'Træk ét kort ad gangen',drawCount:1,maxPasses:null},
   {id:'three',title:'Klondike · Tre kort',description:'Træk tre kort ad gangen',drawCount:3,maxPasses:null},
-  {id:'challenge',title:'Klondike · Udfordring',description:'Højst tre gennemløb',drawCount:3,maxPasses:3},
+  {id:'challenge',title:'Klondike · Udfordring',description:'Bunken kan vendes tre gange',drawCount:3,maxPasses:3},
 ] as const;
 
 export type SolitaireModeId=typeof solitaireModes[number]['id'];
