@@ -17,6 +17,7 @@ export type State = Position & {
 };
 
 const suits: Suit[] = ['C', 'D', 'H', 'S'];
+export const MAX_UNDO = 100;
 const copy = <T>(data: T): T => JSON.parse(JSON.stringify(data));
 const color = (card: Card) => card.suit === 'H' || card.suit === 'D' ? 'red' : 'black';
 const rng = (initial: number) => {
@@ -83,9 +84,10 @@ export function legalMoves(state: State): Move[] {
 
 export function applyMove(state: State, move: Move): State {
   if (!legalMoves(state).some(candidate => JSON.stringify(candidate) === JSON.stringify(move))) throw Error('Illegal move');
-  const next = copy(state);
-  const {history, seed, drawCount, maxPasses, ...position} = next;
-  next.history.push(copy(position));
+  // States are never mutated, so earlier positions are shared instead of re-copied.
+  // ponytail: undo capped at MAX_UNDO steps to bound the save file; store moves instead if deeper undo matters.
+  const {history, seed, drawCount, maxPasses, ...position} = state;
+  const next: State = {seed, drawCount, maxPasses, ...copy(position), history: [...history, position].slice(-MAX_UNDO)};
   if (move.kind === 'draw') {
     for (let i = 0; i < next.drawCount && next.stock.length; i++) {
       const card = next.stock.pop()!; card.up = true; next.waste.push(card);
@@ -109,13 +111,18 @@ export function applyMove(state: State, move: Move): State {
 export function undo(state: State): State {
   if (!state.history.length) return copy(state);
   const previous = copy(state.history.at(-1)!);
-  return {...state, ...previous, history: copy(state.history.slice(0, -1))};
+  return {...state, ...previous, history: state.history.slice(0, -1)};
 }
 
 export function hint(state: State): {move: Move | null; reason: string} {
   const moves = legalMoves(state);
+  // A tableau move is only worth suggesting if it turns a card or frees a column;
+  // anything else can be undone by the next hint and loops forever.
+  const useful = (m: Move) => m.kind === 'tableau' && m.to === 'tableau' &&
+    (m.at > 0 ? !state.tableau[m.from][m.at - 1].up : state.tableau[m.index].length > 0);
   const move = moves.find(m => (m.kind === 'tableau' || m.kind === 'waste') && m.to === 'foundation')
-    ?? moves.find(m => m.kind === 'tableau' && m.to === 'tableau') ?? moves[0] ?? null;
+    ?? moves.find(useful) ?? moves.find(m => m.kind === 'waste')
+    ?? moves.find(m => m.kind === 'draw' || m.kind === 'recycle') ?? moves[0] ?? null;
   return {move, reason: move ? 'legal-move' : 'no-legal-moves'};
 }
 

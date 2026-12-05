@@ -121,3 +121,18 @@ test('completed foundations indicate victory', () => {
   assert.equal(canAutoFinish(state), true);
   assert.deepEqual(legalMoves(state).filter(m => m.kind === 'draw'), []);
 });
+
+test('following the hint never bounces a card back and forth; undo history is capped', () => {
+  for (let seed = 1; seed <= 40; seed++) {
+    let state = newGame(seed, 3); const keys: string[] = [];
+    for (let i = 0; i < 150; i++) {
+      const move = hint(state).move; if (!move) break;
+      state = applyMove(state, move);
+      const key = JSON.stringify([state.tableau, state.foundations, state.waste, state.stock]);
+      assert.notEqual(keys.at(-2), key, `seed ${seed} loops at move ${i}`);
+      keys.push(key);
+    }
+    assert.ok(state.history.length <= 100);
+    restore(snapshot(state));
+  }
+});
