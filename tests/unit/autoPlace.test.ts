@@ -21,3 +21,12 @@ test('double tap never moves an unrelated tableau card',()=>{
     assert.ok(choice===null||(choice.kind==='tableau'&&choice.from===column&&choice.at===at));
   }
 });
+
+test('double tap picks the nearest tableau column',()=>{
+  // Red queen in column 3; black kings wait in columns 0 and 4.
+  const card=(id:string,suit:'C'|'D'|'H'|'S',rank:number)=>({id,suit,rank,up:true});
+  const state=newGame(1);
+  state.tableau=[[card('S13','S',13)],[],[],[card('H12','H',12)],[card('C13','C',13)],[],[]];
+  const choice=autoPlace(state,{kind:'tableau',from:3,at:0});
+  assert.deepEqual(choice,{kind:'tableau',from:3,at:0,to:'tableau',index:4});
+});

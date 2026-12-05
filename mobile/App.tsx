@@ -38,7 +38,7 @@ type Screen = 'garden' | 'cards' | 'mini' | 'quests' | 'settings';
 type Source = {kind:'waste' | 'tableau' | 'foundation'; from:number; at:number};
 type MeasuredElement={measureInWindow:(callback:(x:number,y:number,width:number,height:number)=>void)=>void};
 type Rect={x:number;y:number;width:number;height:number};
-type CardFlight={card:Card;faceUp:boolean;mode:'hint'|'finish'|'move';from:Rect;dx:number;dy:number};
+type CardFlight={card:Card;run:Card[];faceUp:boolean;mode:'hint'|'finish'|'move';toFoundation:boolean;from:Rect;dx:number;dy:number};
 type DragVisual={id:string;card:Card;run:Card[];x:number;y:number};
 function measure(element:MeasuredElement|null|undefined):Promise<Rect|null>{
   return new Promise(resolve=>element?element.measureInWindow((x,y,width,height)=>
@@ -469,7 +469,8 @@ export default function App() {
       action.to==='foundation'?foundationTargets.current[action.index]:tableauTargets.current[action.index];
     const [start,end,base]=await Promise.all([measure(source),measure(destination),measure(effectSurface.current)]);
     if(!start||!end||!base)return false;
-    setFlight({card:visual,faceUp:visual.up&&action.kind!=='recycle',mode,
+    setFlight({card:visual,run:action.kind==='tableau'?state.tableau[action.from].slice(action.at):[visual],faceUp:visual.up&&action.kind!=='recycle',mode,
+      toFoundation:(action.kind==='waste'||action.kind==='tableau')&&action.to==='foundation',
       from:{...start,x:start.x-base.x,y:start.y-base.y},
       dx:end.x-start.x,dy:end.y+tableauLandingOffset(state,action)-start.y});
     return true;
@@ -496,19 +497,16 @@ export default function App() {
       setMessage(isWon(current)?'✨ Fantastisk! Kabalen er fuldført! ✨':'Automatisk tømning er afsluttet');
     }finally{setAutoRunning(false);setFlight(null);}
   }
-  async function animateLegalMove(action:Move){
+  async function animateLegalMove(action:Move,instant=false){
     if(autoRunning)return;
     stopVisualCue();setChosen(null);setAutoRunning(true);
     try{
-      // A multi-card run stays together; animate only independent card moves.
-      const singleCard=action.kind!=='tableau'||game.tableau[action.from].length-action.at===1;
-      if(singleCard){
-        const located=await locateFlight(game,action,'move');
-        if(located){
-          flightProgress.setValue(0);
-          await new Promise<void>(resolve=>setTimeout(resolve,20));
-          await new Promise<void>(resolve=>Animated.timing(flightProgress,{toValue:1,duration:Math.round(220*animationFactor),easing:Easing.inOut(Easing.cubic),useNativeDriver:true}).start(()=>resolve()));
-        }
+      const located=!instant&&await locateFlight(game,action,'move');
+      if(located){
+        const toFoundation=(action.kind==='waste'||action.kind==='tableau')&&action.to==='foundation';
+        flightProgress.setValue(0);
+        await new Promise<void>(resolve=>setTimeout(resolve,20));
+        await new Promise<void>(resolve=>Animated.timing(flightProgress,{toValue:1,duration:Math.round((toFoundation?480:300)*animationFactor),easing:Easing.inOut(Easing.quad),useNativeDriver:true}).start(()=>resolve()));
       }
       trackQuest('move',`move-${game.seed}-${game.moves+1}`);
       setGame(current=>applyMove(current,action));setMessage('');
@@ -520,14 +518,14 @@ export default function App() {
     if(action){void animateLegalMove(action);}
     else rejectMove('Ingen lovlig plads til dette kort');
   }
-  function executeMove(source:Source,to:'tableau'|'foundation',index:number){
+  function executeMove(source:Source,to:'tableau'|'foundation',index:number,instant=false){
     if(autoRunning)return;stopVisualCue();
     if((source.kind==='foundation'&&to==='foundation')||(source.kind==='tableau'&&to==='tableau'&&source.from===index)){setChosen(null);return;}
     const action:Move = source.kind === 'waste' ? {kind:'waste',to,index} :
       source.kind === 'foundation' ? {kind:'foundation',from:source.from,to:index} :
         {kind:'tableau',from:source.from,at:source.at,to,index};
     if (legalMoves(game).some(m => JSON.stringify(m) === JSON.stringify(action))) {
-      void animateLegalMove(action);
+      void animateLegalMove(action,instant);
     } else rejectMove('Ulovligt træk');
     setChosen(null);
   }
@@ -542,7 +540,7 @@ export default function App() {
       pending--;
       if(pending===0){
         const chosenTarget=winner as {index:number;to:'foundation'|'tableau'}|null;
-        if(chosenTarget)executeMove(source,chosenTarget.to,chosenTarget.index);
+        if(chosenTarget)executeMove(source,chosenTarget.to,chosenTarget.index,true);
         else rejectMove('Slip kortet på en bunke');
       }
     }));
@@ -586,7 +584,7 @@ export default function App() {
     return <View ref={view=>{cardViews.current[value.id]=view;}} style={{width:cardWidth,height:cardHeight}}><DraggableCard card={value} width={cardWidth} height={cardHeight} cardStyle={settings.cardStyle} back={settings.cardBack} onTap={onPress}
       onLongHold={onLongHold}
       onDoubleTap={settings.autoMove&&settings.doubleTap&&source&&value.up?()=>autoMove(source):undefined}
-      floating={dragVisual?.id===value.id}
+      floating={dragVisual?.id===value.id||(!!flight&&flight.mode!=='hint'&&flight.run.some(moving=>moving.id===value.id))}
       onDragChange={source?active=>{
         setDraggingCard(active?value.id:null);
         const token=++dragToken.current;
@@ -826,19 +824,40 @@ export default function App() {
       <Animated.View style={{transform:[{scale:celebrationScale}],alignItems:'center'}}><Text style={styles.bonusStar}>⭐ ✨ ⭐</Text><Text style={styles.bonusCaption}>Dagens opgaver fuldført!</Text><Text style={styles.bonusCaption}>+20 Lysglimt ✨</Text></Animated.View>
     </View>}
     <View ref={view=>{effectSurface.current=view;}} pointerEvents="none" style={StyleSheet.absoluteFill}>
-      {flight&&<>
-        {flight.mode==='hint'&&<Animated.View style={[styles.hintRing,{left:flight.from.x-4,top:flight.from.y-4,width:cardWidth+8,height:cardHeight+8,
+      {flight&&(()=>{
+        // Three looks: a faint ghost for hints, a spinning arc with a star burst onto the
+        // foundations, and a leaning slide with a soft thump onto a column.
+        const p=flightProgress,ghost=flight.mode==='hint',ace=!ghost&&flight.toFoundation,lean=flight.dx>=0?9:-9;
+        const burst=p.interpolate({inputRange:[0,0.84,0.88,1],outputRange:[0,0,1,0]});
+        return <>
+        {ghost&&<Animated.View style={[styles.hintRing,{left:flight.from.x-4,top:flight.from.y-4,width:cardWidth+8,height:cardHeight+8,
           opacity:ringPulse.interpolate({inputRange:[0,1],outputRange:[0.45,1]}),
           transform:[{scale:ringPulse.interpolate({inputRange:[0,1],outputRange:[1,1.07]})}]}]}/>}
         <Animated.View style={{position:'absolute',left:flight.from.x,top:flight.from.y,width:cardWidth,height:cardHeight,
-          opacity:flightProgress.interpolate({inputRange:[0,0.12,0.8,1],outputRange:[0,flight.mode==='hint'?0.65:0.97,flight.mode==='hint'?0.57:0.97,0]}),
-          transform:[{translateX:flightProgress.interpolate({inputRange:[0,1],outputRange:[0,flight.dx]})},
-            {translateY:flightProgress.interpolate({inputRange:[0,0.5,1],outputRange:[0,flight.dy*0.5-Math.min(34,Math.abs(flight.dy)*0.12+12),flight.dy]})},
-            {scale:flightProgress.interpolate({inputRange:[0,0.5,1],outputRange:[1,1.11,0.95]})}]}}>
+          opacity:ghost?p.interpolate({inputRange:[0,0.12,0.8,1],outputRange:[0,0.65,0.57,0]}):1,
+          transform:[{translateX:p.interpolate({inputRange:[0,0.85,1],outputRange:[0,flight.dx,flight.dx]})},
+            {translateY:ghost?p.interpolate({inputRange:[0,0.5,1],outputRange:[0,flight.dy*0.5-Math.min(34,Math.abs(flight.dy)*0.12+12),flight.dy]}):
+              ace?p.interpolate({inputRange:[0,0.42,0.85,1],outputRange:[0,flight.dy*0.5-70,flight.dy,flight.dy]}):
+              p.interpolate({inputRange:[0,0.85,0.92,1],outputRange:[0,flight.dy,flight.dy+7,flight.dy]})},
+            {rotate:ghost?'0deg':ace?p.interpolate({inputRange:[0,0.85,1],outputRange:['0deg','360deg','360deg']}):
+              p.interpolate({inputRange:[0,0.4,0.85,1],outputRange:['0deg',`${lean}deg`,'0deg','0deg']})},
+            {scale:ghost?p.interpolate({inputRange:[0,0.5,1],outputRange:[1,1.11,0.95]}):
+              ace?p.interpolate({inputRange:[0,0.42,0.85,1],outputRange:[1,1.3,1,1]}):
+              p.interpolate({inputRange:[0,0.4,0.85,0.92,1],outputRange:[1,1.08,1,0.96,1]})}]}}>
           {flight.faceUp?<CardFace card={flight.card} width={cardWidth} height={cardHeight} cardStyle={settings.cardStyle}/>:<CardBack width={cardWidth} height={cardHeight} cardStyle={settings.cardStyle} back={settings.cardBack}/>}
-          {flight.mode==='finish'&&<Animated.Text style={{position:'absolute',top:-14,right:-10,fontSize:25,color:'#fff1a5',textShadowColor:'#f4d866',textShadowRadius:10,opacity:flightProgress.interpolate({inputRange:[0,0.3,0.8,1],outputRange:[0,1,0.8,0]})}}>✦</Animated.Text>}
+          {!ghost&&flight.run.slice(1).map((next,index)=><View key={next.id} style={{position:'absolute',top:(index+1)*27,left:0}}>
+            <CardFace card={next} width={cardWidth} height={cardHeight} cardStyle={settings.cardStyle}/>
+          </View>)}
+          {ace&&<Animated.Text style={{position:'absolute',top:-14,right:-10,fontSize:25,color:'#fff1a5',textShadowColor:'#f4d866',textShadowRadius:10,opacity:p.interpolate({inputRange:[0,0.2,0.8,1],outputRange:[0,1,0.8,0]})}}>✦</Animated.Text>}
         </Animated.View>
-      </>}
+        {ace&&<>
+          <Animated.View style={[styles.hintRing,{left:flight.from.x+flight.dx-4,top:flight.from.y+flight.dy-4,width:cardWidth+8,height:cardHeight+8,opacity:burst,
+            transform:[{scale:p.interpolate({inputRange:[0,0.84,1],outputRange:[0.9,0.9,1.35]})}]}]}/>
+          {[[-1,-1],[1,-1],[-1,1],[1,1]].map(([x,y])=><Animated.Text key={`${x}${y}`} style={{position:'absolute',left:flight.from.x+flight.dx+cardWidth/2-9,top:flight.from.y+flight.dy+cardHeight/2-12,fontSize:20,color:'#fff1a5',textShadowColor:'#f4d866',textShadowRadius:8,opacity:burst,
+            transform:[{translateX:p.interpolate({inputRange:[0,0.84,1],outputRange:[0,0,x*cardWidth*0.9]})},{translateY:p.interpolate({inputRange:[0,0.84,1],outputRange:[0,0,y*cardHeight*0.75]})}]}}>✦</Animated.Text>)}
+        </>}
+        </>;
+      })()}
       {dragVisual&&<Animated.View style={{position:'absolute',left:dragVisual.x,top:dragVisual.y,
         width:cardWidth,height:cardHeight,zIndex:10000,elevation:100,
         transform:dragXY.getTranslateTransform()}}>
