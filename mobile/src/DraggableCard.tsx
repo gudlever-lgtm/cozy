@@ -84,7 +84,7 @@ export function DraggableCard({card,width,height,cardStyle='illustrated',back='f
       if(longHeld.current){longHeld.current=false;return;}
       if(!wasDragging&&Math.abs(g.dx)<9&&Math.abs(g.dy)<9){
         const now=Date.now();
-        if(now-lastTap.current<320&&callbacks.current.onDoubleTap){
+        if(now-lastTap.current<380&&callbacks.current.onDoubleTap){
           if(tapTimer.current)clearTimeout(tapTimer.current);
           tapTimer.current=null;lastTap.current=0;callbacks.current.onDoubleTap();
         }else if(!callbacks.current.onDoubleTap){
