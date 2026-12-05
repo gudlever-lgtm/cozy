@@ -1,7 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Alert, Animated, BackHandler, Easing, Image, ImageBackground, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
 import {StatusBar} from 'expo-status-bar';
-import {SafeAreaProvider,useSafeAreaInsets} from 'react-native-safe-area-context';
 import {quarantine} from './src/quarantine';
 import {applyMove, canAutoFinish, hint, isWon, legalMoves, newGame, undo} from '../src/domain/solitaire/klondike';
 import type {Card,Move,State} from '../src/domain/solitaire/klondike';
@@ -74,10 +73,10 @@ const solitaireTable=require('./assets/illustrations/solitaire-table.webp');
 const premiumCardBack=require('./assets/illustrations/card-back-premium.webp');
 const cozyAppLogo=require('./assets/icon.png');
 
-export default function App(){return <SafeAreaProvider><Game/></SafeAreaProvider>;}
+// ponytail: fixed insets. react-native-safe-area-context breaks the Windows build (260-char path limit in the SDK's ninja); bring it back if notches or the system bar overlap.
+const insets={top:28,bottom:18,left:0,right:0};
 
-function Game() {
-  const insets=useSafeAreaInsets();
+export default function App() {
   useEffect(()=>{
     const timer=setTimeout(()=>{void checkForCozyUpdate();},6500);
     return ()=>clearTimeout(timer);
