@@ -18,7 +18,10 @@ export function totalSolitaireWins(ledger:Ledger):number{
   return ledger.entries.filter(entry=>entry.type==='earn'&&
     (entry.id.startsWith('solitaire-win-')||entry.id.startsWith('klondike-win-'))).length;
 }
-export function cardBackUnlocked(ledger:Ledger,back:'floral'|'autumn'|'winter'):boolean{
+export const cardBackPrices={botanical:40,woodland:40,stars:60} as const;
+export type CardBackId='floral'|'autumn'|'winter'|keyof typeof cardBackPrices;
+export function cardBackUnlocked(ledger:Ledger,back:CardBackId):boolean{
+  if(back in cardBackPrices)return ledger.entries.some(entry=>entry.type==='spend'&&entry.id===`shop-back-${back}`);
   return back==='floral'||totalSolitaireWins(ledger)>=(back==='autumn'?2:5);
 }
 export function activeModeIndex(drawCount:1|3,maxPasses:number|null):number{

@@ -2,12 +2,14 @@ import {File,Paths} from 'expo-file-system';
 export type Season='auto'|'spring'|'summer'|'autumn'|'winter';
 export type CardStyle='illustrated'|'classic';
 export type CardSize='small'|'normal'|'large';
-export type CardBackStyle='floral'|'autumn'|'winter';
+export type CardBackStyle='floral'|'autumn'|'winter'|'botanical'|'woodland'|'stars';
 export type AnimationSpeed='calm'|'normal'|'fast';
 export type CozySettings={season:Season;cardStyle:CardStyle;doubleTap:boolean;drawPreference:1|3;
-  cardSize:CardSize;cardBack:CardBackStyle;autoHints:boolean;animationSpeed:AnimationSpeed;autoMove:boolean};
+  cardSize:CardSize;cardBack:CardBackStyle;autoHints:boolean;animationSpeed:AnimationSpeed;autoMove:boolean;
+  sound:boolean;haptics:boolean;showClock:boolean;winnable:boolean;introSeen:boolean};
 export const defaultSettings:CozySettings={season:'auto',cardStyle:'illustrated',doubleTap:true,drawPreference:3,
-  cardSize:'normal',cardBack:'floral',autoHints:false,animationSpeed:'normal',autoMove:true};
+  cardSize:'normal',cardBack:'floral',autoHints:false,animationSpeed:'normal',autoMove:true,
+  sound:true,haptics:true,showClock:false,winnable:true,introSeen:false};
 const valid=['auto','spring','summer','autumn','winter'];
 const active=()=>new File(Paths.document,'cozy-v3-settings.json');
 const pending=()=>new File(Paths.document,'cozy-v3-settings.pending.json');
@@ -15,7 +17,7 @@ let writing:Promise<void>=Promise.resolve();
 export function validateSettings(data:unknown):CozySettings{
   if(!data||typeof data!=='object')throw Error('Invalid settings');
   const value=data as Record<string,unknown>;
-  if(value.version!==1&&value.version!==2&&value.version!==3)throw Error('Invalid settings version');
+  if(![1,2,3,4].includes(value.version as number))throw Error('Invalid settings version');
   if(!valid.includes(value.season as string))throw Error('Invalid season');
   if(value.version===1)return {...defaultSettings,season:value.season as Season};
   if(!['illustrated','classic'].includes(value.cardStyle as string)||typeof value.doubleTap!=='boolean'||
@@ -23,13 +25,19 @@ export function validateSettings(data:unknown):CozySettings{
   if(value.version===2)return {...defaultSettings,season:value.season as Season,cardStyle:value.cardStyle as CardStyle,
     doubleTap:value.doubleTap as boolean,drawPreference:value.drawPreference as 1|3};
   if(!['small','normal','large'].includes(value.cardSize as string)||
-    !['floral','autumn','winter'].includes(value.cardBack as string)||
+    !['floral','autumn','winter','botanical','woodland','stars'].includes(value.cardBack as string)||
     !['calm','normal','fast'].includes(value.animationSpeed as string)||
     typeof value.autoHints!=='boolean'||typeof value.autoMove!=='boolean')throw Error('Invalid advanced settings');
-  return {season:value.season as Season,cardStyle:value.cardStyle as CardStyle,
+  const v3={season:value.season as Season,cardStyle:value.cardStyle as CardStyle,
     doubleTap:value.doubleTap as boolean,drawPreference:value.drawPreference as 1|3,
     cardSize:value.cardSize as CardSize,cardBack:value.cardBack as CardBackStyle,
     autoHints:value.autoHints as boolean,animationSpeed:value.animationSpeed as AnimationSpeed,autoMove:value.autoMove as boolean};
+  // Players upgrading from version 3 already know the game, so they skip the introduction.
+  if(value.version===3)return {...defaultSettings,...v3,introSeen:true};
+  const flags=['sound','haptics','showClock','winnable','introSeen'] as const;
+  if(flags.some(key=>typeof value[key]!=='boolean'))throw Error('Invalid version 4 settings');
+  return {...v3,sound:value.sound as boolean,haptics:value.haptics as boolean,showClock:value.showClock as boolean,
+    winnable:value.winnable as boolean,introSeen:value.introSeen as boolean};
 }
 export async function readSettings():Promise<CozySettings>{
   const file=active();return file.exists?validateSettings(JSON.parse(await file.text())):defaultSettings;
@@ -37,7 +45,7 @@ export async function readSettings():Promise<CozySettings>{
 export async function writeSettings(settings:CozySettings):Promise<void>{
   writing=writing.catch(()=>{}).then(async()=>{
     const file=pending();file.create({overwrite:true});
-    await file.write(JSON.stringify({version:3,...settings}));
+    await file.write(JSON.stringify({version:4,...settings}));
     await file.move(active(),{overwrite:true});
   });return writing;
 }

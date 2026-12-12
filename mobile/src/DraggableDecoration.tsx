@@ -1,9 +1,10 @@
 import React, {useRef} from 'react';
+import type {SvgProps} from 'react-native-svg';
 import {Animated,Image,PanResponder,Pressable,View} from 'react-native';
 import type {ImageSourcePropType} from 'react-native';
 
-export function DraggableDecoration({image,name,selected,zoom,onTap,onDrop}:{
-  image:ImageSourcePropType;name:string;selected:boolean;zoom:number;
+export function DraggableDecoration({image,Art,name,selected,zoom,onTap,onDrop}:{
+  image?:ImageSourcePropType;Art?:React.ComponentType<SvgProps>;name:string;selected:boolean;zoom:number;
   onTap:()=>void;onDrop:(dx:number,dy:number)=>void;
 }){
   const translate=useRef(new Animated.ValueXY()).current;
@@ -22,7 +23,7 @@ export function DraggableDecoration({image,name,selected,zoom,onTap,onDrop}:{
   return <Animated.View {...responder.panHandlers} style={{transform:translate.getTranslateTransform(),
     borderWidth:selected?3:0,borderColor:'#ffe778',borderRadius:12,zIndex:selected?10:1}}>
     <Pressable onPress={onTap} accessibilityRole="button" accessibilityLabel={`Træk ${name} med fingeren for at flytte`}>
-      <Image source={image} resizeMode="contain" style={{width:84,height:84}}/>
+      {Art?<Art width={84} height={84}/>:<Image source={image} resizeMode="contain" style={{width:84,height:84}}/>}
     </Pressable>
   </Animated.View>;
 }
