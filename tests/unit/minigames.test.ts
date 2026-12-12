@@ -11,7 +11,7 @@ import {
 import type { FlowerMatchMove, FlowerMatchState } from "../../src/domain/minigames/flowerMatch";
 import { getMinigame, minigameRegistry } from "../../src/domain/minigames/registry";
 import { completeMinigame } from "../../src/application/minigameRewards";
-import { createLedger, balanceOf } from "../../src/domain/rewards/ledger";
+import { createLedger, balanceOf } from "../../src/domain/rewards/multiResourceLedger";
 import { switchTo } from "../../src/application/session";
 import { deal } from "../../src/domain/solitaire/engine";
 import type { AppSession } from "../../src/application/session";

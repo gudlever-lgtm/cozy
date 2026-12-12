@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { balanceOf, createLedger, grant, spend } from "../../src/domain/rewards/ledger";
+import { balanceOf, createLedger, grant, spend } from "../../src/domain/rewards/multiResourceLedger";
 import { loadRewardsSave, parseRewardsSave, serializeRewardsSave } from "../../src/persistence/rewardsSave";
 import type { RewardsSaveV1 } from "../../src/persistence/rewardsSave";
 

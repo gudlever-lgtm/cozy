@@ -1,4 +1,4 @@
-import { grant } from "../domain/rewards/ledger";
+import { grant } from "../domain/rewards/multiResourceLedger";
 import type { LedgerState } from "../domain/rewards/types";
 import type { MinigameDefinition } from "../domain/minigames/types";
 

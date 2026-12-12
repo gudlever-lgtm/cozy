@@ -1,4 +1,4 @@
-import { balanceOf, createLedger, grant as domainGrant, spend as domainSpend } from "../domain/rewards/ledger";
+import { balanceOf, createLedger, grant as domainGrant, spend as domainSpend } from "../domain/rewards/multiResourceLedger";
 import type { LedgerState, RewardEvent, SpendRequest, SpendResult } from "../domain/rewards/types";
 
 export interface RewardLedgerStorage {

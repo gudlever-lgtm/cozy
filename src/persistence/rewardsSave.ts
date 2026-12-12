@@ -1,4 +1,4 @@
-import { createLedger } from "../domain/rewards/ledger";
+import { createLedger } from "../domain/rewards/multiResourceLedger";
 import type { LedgerState } from "../domain/rewards/types";
 
 export const REWARDS_SAVE_VERSION = 1 as const;

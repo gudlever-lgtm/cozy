@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createRewardLedgerStore } from "../../src/application/rewardLedgerStore";
-import { grant as domainGrant } from "../../src/domain/rewards/ledger";
-import { createLedger } from "../../src/domain/rewards/ledger";
+import { grant as domainGrant } from "../../src/domain/rewards/multiResourceLedger";
+import { createLedger } from "../../src/domain/rewards/multiResourceLedger";
 import type { LedgerState } from "../../src/domain/rewards/types";
 import type { RewardLedgerStorage } from "../../src/application/rewardLedgerStore";
 
