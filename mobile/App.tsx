@@ -1,0 +1,1011 @@
+import React, {useEffect, useRef, useState} from 'react';
+import {Alert, Animated, BackHandler, Easing, Image, ImageBackground, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
+import {StatusBar} from 'expo-status-bar';
+import {quarantine} from './src/quarantine';
+import {applyMove, canAutoFinish, hint, isWon, legalMoves, newGame, undo} from '../src/domain/solitaire/klondike';
+import type {Card,Move,State} from '../src/domain/solitaire/klondike';
+import {balance, emptyLedger, record} from '../src/domain/rewards/ledger';
+import type {Ledger} from '../src/domain/rewards/ledger';
+import {loadGame, saveGame} from '../src/persistence/save';
+import {nativeSaveStore} from './src/nativeSave';
+import {readGarden,writeGarden} from './src/nativeGarden';
+import type {DecorationPlacement} from '../src/domain/garden/layout';
+import {clampGardenOffset} from '../src/domain/garden/viewport';
+import {moveGardenDecoration} from '../src/domain/garden/drag';
+import {gardenChapters,unlockedChapter,specialDecorationUnlocked} from '../src/domain/garden/chapters';
+import {cozyLayout} from '../src/domain/ui/responsive';
+import {defaultSettings,readSettings,writeSettings} from './src/nativeSettings';
+import type {Season,CozySettings} from './src/nativeSettings';
+import {CardBack,CardFace,DraggableCard} from './src/DraggableCard';
+import {DraggableDecoration} from './src/DraggableDecoration';
+import {autoPlace} from '../src/domain/solitaire/autoPlace';
+import {cardForVisualMove,tableauLandingOffset,visibleTableauIndexes} from '../src/domain/solitaire/visualMoves';
+import {CozyButton} from './src/CozyButton';
+import {MemoryBoard} from './src/MemoryBoard';
+import {newMemoryGame,revealMemory,hideMismatch,memoryWon,nextMemoryLevel} from '../src/domain/minigames/memory';
+import {readMemory,writeMemory} from './src/nativeMemory';
+import {pruneQuestEvents,recordQuestEvent,quests} from '../src/domain/quests/quests';
+import type {QuestEvent,QuestEventKind} from '../src/domain/quests/quests';
+import {readQuestEvents,writeQuestEvents} from './src/nativeQuestEvents';
+import {checkForCozyUpdate} from './src/checkUpdate';
+import {activeModeIndex,cardBackUnlocked,modeUnlocked,solitaireModes,totalSolitaireWins} from '../src/domain/solitaire/progression';
+import {glowTargets,glowTileCount,glowPositions} from '../src/domain/minigames/glow';
+import {seasonQuestion} from '../src/domain/minigames/seasons';
+import {hiddenRoomObjects,hiddenRoomTitle,hiddenRoomCount,hiddenObjectPosition,hiddenTargetIds,movingObjectStart} from '../src/domain/minigames/hiddenObjects';
+import {HiddenProp} from './src/HiddenProp';
+
+type Screen = 'garden' | 'cards' | 'mini' | 'quests' | 'settings';
+type Source = {kind:'waste' | 'tableau' | 'foundation'; from:number; at:number};
+type MeasuredElement={measureInWindow:(callback:(x:number,y:number,width:number,height:number)=>void)=>void};
+type Rect={x:number;y:number;width:number;height:number};
+type CardFlight={card:Card;run:Card[];faceUp:boolean;mode:'hint'|'finish'|'move';toFoundation:boolean;from:Rect;dx:number;dy:number};
+type DragVisual={id:string;card:Card;run:Card[];x:number;y:number};
+function measure(element:MeasuredElement|null|undefined):Promise<Rect|null>{
+  return new Promise(resolve=>element?element.measureInWindow((x,y,width,height)=>
+    resolve(width>0&&height>0?{x,y,width,height}:null)):resolve(null));
+}
+const tabs = [
+  {id:'garden', label:'Have', icon:require('./assets/illustrations/nav-icon-0.webp')},
+  {id:'cards',label:'Kabale',icon:require('./assets/illustrations/nav-icon-1.webp')},
+  {id:'mini',label:'Minispil',icon:require('./assets/illustrations/nav-icon-2.webp')},
+  {id:'quests',label:'Opgaver',icon:require('./assets/illustrations/nav-icon-3.webp')},
+  {id:'settings',label:'Indstil',icon:require('./assets/illustrations/nav-icon-4.webp')},
+] as const;
+const decorations = [
+  {name:'Bænk',image:require('./assets/illustrations/bench.webp')},
+  {name:'Springvand',image:require('./assets/illustrations/fountain.webp')},
+  {name:'Blomster',image:require('./assets/illustrations/flower-pots.webp')},
+  {name:'Skovven',image:require('./assets/illustrations/memory-animal-0.webp')},
+  {name:'Vinterven',image:require('./assets/illustrations/memory-animal-1.webp')},
+] as const;
+const gardenIllustrations={
+  spring:require('./assets/illustrations/garden-spring.webp'),
+  summer:require('./assets/illustrations/garden-summer.webp'),
+  autumn:require('./assets/illustrations/garden-autumn.webp'),
+  winter:require('./assets/illustrations/garden-winter.webp'),
+};
+const hiddenRoomIllustrations=[
+  require('./assets/illustrations/hidden-cozy-room.webp'),
+  require('./assets/illustrations/hidden-greenhouse.webp'),
+  require('./assets/illustrations/hidden-bakery.webp'),
+];
+const solitaireTable=require('./assets/illustrations/solitaire-table.webp');
+const premiumCardBack=require('./assets/illustrations/card-back-premium.webp');
+const cozyAppLogo=require('./assets/icon.png');
+
+// ponytail: fixed insets. react-native-safe-area-context breaks the Windows build (260-char path limit in the SDK's ninja); bring it back if notches or the system bar overlap.
+const insets={top:28,bottom:18,left:0,right:0};
+
+export default function App() {
+  useEffect(()=>{
+    const timer=setTimeout(()=>{void checkForCozyUpdate();},6500);
+    return ()=>clearTimeout(timer);
+  },[]);
+  const [screen,setScreen] = useState<Screen>('garden');
+  const [miniMenuOpen,setMiniMenuOpen]=useState(false);
+  const [miniKind,setMiniKind]=useState<'memory'|'glow'|'season'|'hidden'>('memory');
+  const [glowRound,setGlowRound]=useState(()=>Date.now());
+  const [glowLevel,setGlowLevel]=useState(1);
+  const [glowFound,setGlowFound]=useState<number[]>([]);
+  const [glowTried,setGlowTried]=useState<number[]>([]);
+  const [seasonRound,setSeasonRound]=useState(()=>Date.now());
+  const [seasonAnswer,setSeasonAnswer]=useState<number|null>(null);
+  const [seasonStreak,setSeasonStreak]=useState(0);
+  const seasonPending=useRef(false);
+  const [hiddenRound,setHiddenRound]=useState(()=>Date.now());
+  const [hiddenFound,setHiddenFound]=useState<number[]>([]);
+  const [hiddenRoom,setHiddenRoom]=useState(1);
+  const [hiddenUnlockedRoom,setHiddenUnlockedRoom]=useState(1);
+  const [hiddenZoom,setHiddenZoom]=useState(1);
+  const [hiddenOffset,setHiddenOffset]=useState({x:0,y:0});
+  const [hiddenViewport,setHiddenViewport]=useState({width:390,height:680});
+  const hiddenZoomRef=useRef(1);
+  const hiddenOffsetRef=useRef({x:0,y:0});
+  const hiddenDragOrigin=useRef({x:0,y:0});
+  const hiddenGesture=useRef({distance:0,zoom:1,x:0,y:0});
+  const hiddenViewportRef=useRef({width:390,height:680});
+  function clampHiddenOffset(x:number,y:number,zoom:number){
+    const viewport=hiddenViewportRef.current;
+    const canvasWidth=Math.max(viewport.width,viewport.height*330/470);
+    const canvasHeight=canvasWidth*470/330;
+    const limitX=Math.max(0,(canvasWidth*zoom-viewport.width)/2);
+    const limitY=Math.max(0,(canvasHeight*zoom-viewport.height)/2)+110;
+    return {x:Math.max(-limitX,Math.min(limitX,x)),y:Math.max(-limitY,Math.min(limitY,y))};
+  }
+  function touchDistance(touches:ReadonlyArray<{pageX:number;pageY:number}>){
+    const dx=touches[0].pageX-touches[1].pageX;
+    const dy=touches[0].pageY-touches[1].pageY;
+    return Math.hypot(dx,dy);
+  }
+  const hiddenPan=useRef(PanResponder.create({
+    onStartShouldSetPanResponder:event=>event.nativeEvent.touches.length>=2,
+    onMoveShouldSetPanResponder:(event,gesture)=>event.nativeEvent.touches.length>=2||Math.abs(gesture.dx)>5||Math.abs(gesture.dy)>5,
+    onPanResponderGrant:event=>{
+      hiddenDragOrigin.current=hiddenOffsetRef.current;
+      const touches=event.nativeEvent.touches;
+      if(touches.length>=2)hiddenGesture.current={distance:touchDistance(touches),zoom:hiddenZoomRef.current,x:hiddenOffsetRef.current.x,y:hiddenOffsetRef.current.y};
+      else hiddenGesture.current.distance=0;
+    },
+    onPanResponderMove:(event,gesture)=>{
+      const touches=event.nativeEvent.touches;
+      if(touches.length>=2){
+        if(!hiddenGesture.current.distance){hiddenGesture.current={distance:touchDistance(touches),zoom:hiddenZoomRef.current,x:hiddenOffsetRef.current.x,y:hiddenOffsetRef.current.y};return;}
+        const zoom=Math.max(1,Math.min(4,hiddenGesture.current.zoom*touchDistance(touches)/Math.max(1,hiddenGesture.current.distance)));
+        hiddenZoomRef.current=zoom;setHiddenZoom(zoom);
+        const next=clampHiddenOffset(hiddenGesture.current.x,hiddenGesture.current.y,zoom);
+        hiddenOffsetRef.current=next;setHiddenOffset(next);
+        return;
+      }
+      if(hiddenGesture.current.distance){hiddenGesture.current.distance=0;hiddenDragOrigin.current=hiddenOffsetRef.current;return;}
+      const next=clampHiddenOffset(hiddenDragOrigin.current.x+gesture.dx,hiddenDragOrigin.current.y+gesture.dy,hiddenZoomRef.current);
+      hiddenOffsetRef.current=next;setHiddenOffset(next);
+    },
+    onPanResponderRelease:()=>{hiddenGesture.current.distance=0;},
+    onPanResponderTerminate:()=>{hiddenGesture.current.distance=0;},
+  })).current;
+  function changeHiddenZoom(next:number){
+    const zoom=Math.max(1,Math.min(4,next));hiddenZoomRef.current=zoom;setHiddenZoom(zoom);
+    const offset=clampHiddenOffset(hiddenOffsetRef.current.x,hiddenOffsetRef.current.y,zoom);
+    hiddenOffsetRef.current=offset;setHiddenOffset(offset);
+  }
+  const [game,setGame] = useState(() => newGame(20261113,3));
+  const [ledger,setLedger] = useState<Ledger>(()=>emptyLedger());
+  useEffect(()=>{
+    const reached=ledger.entries.some(entry=>entry.type==='earn'&&entry.reason==='Blomsterdrivhuset: fem ting fundet')?3:
+      ledger.entries.some(entry=>entry.type==='earn'&&entry.reason==='Patchworkstuen: fem ting fundet')?2:1;
+    setHiddenUnlockedRoom(previous=>Math.max(previous,reached));
+  },[ledger]);
+  const [questEvents,setQuestEvents]=useState<QuestEvent[]>([]);
+  const [questEventsLoaded,setQuestEventsLoaded]=useState(false);
+  const [questEventsBlocked,setQuestEventsBlocked]=useState(false);
+  const [questCategory,setQuestCategory]=useState<'daily'|'weekly'|'milestone'>('daily');
+  const [dailyCelebration,setDailyCelebration]=useState(false);
+  const celebrationScale=useRef(new Animated.Value(0.3)).current;
+  const [loaded,setLoaded] = useState(false);
+  const [saveBlocked,setSaveBlocked] = useState(false);
+  const [gardenLoaded,setGardenLoaded] = useState(false);
+  const [gardenSaveBlocked,setGardenSaveBlocked] = useState(false);
+  const [memory,setMemory] = useState(()=>newMemoryGame(20261113));
+  const [memoryLoaded,setMemoryLoaded] = useState(false);
+  const [memorySaveBlocked,setMemorySaveBlocked] = useState(false);
+  const [settings,setSettings] = useState<CozySettings>(defaultSettings);
+  const season=settings.season;
+  const [settingsLoaded,setSettingsLoaded] = useState(false);
+  const [settingsSaveBlocked,setSettingsSaveBlocked] = useState(false);
+  const [chosen,setChosen] = useState<Source | null>(null);
+  const [expandedColumn,setExpandedColumn] = useState<number|null>(null);
+  useEffect(()=>setExpandedColumn(null),[game]);
+  const [draggingCard,setDraggingCard] = useState<string|null>(null);
+  const [dragVisual,setDragVisual]=useState<DragVisual|null>(null);
+  const dragXY=useRef(new Animated.ValueXY()).current;
+  const dragDelta=useRef({x:0,y:0});
+  const dragToken=useRef(0);
+  const tableauTargets=useRef<Array<MeasuredElement|null>>([]);
+  const foundationTargets=useRef<Array<MeasuredElement|null>>([]);
+  const cardViews=useRef<Record<string,MeasuredElement|null>>({});
+  const stockView=useRef<MeasuredElement|null>(null);
+  const wasteView=useRef<MeasuredElement|null>(null);
+  const effectSurface=useRef<MeasuredElement|null>(null);
+  const [flight,setFlight]=useState<CardFlight|null>(null);
+  const [autoRunning,setAutoRunning]=useState(false);
+  const skipFinish=useRef(false);
+  const flightProgress=useRef(new Animated.Value(0)).current;
+  const ringPulse=useRef(new Animated.Value(0)).current;
+  const victoryProgress=useRef(new Animated.Value(0)).current;
+  const effectToken=useRef(0);
+  const hintPulseAnimation=useRef<Animated.CompositeAnimation|null>(null);
+  const hintGhostAnimation=useRef<Animated.CompositeAnimation|null>(null);
+  useEffect(()=>()=>{
+    effectToken.current++;
+    hintPulseAnimation.current?.stop();hintGhostAnimation.current?.stop();
+    flightProgress.stopAnimation();ringPulse.stopAnimation();
+  },[flightProgress,ringPulse]);
+  const [message,setMessage] = useState('');
+  const [invalidFeedback,setInvalidFeedback]=useState(0);
+  const invalidMotion=useRef(new Animated.Value(0)).current;
+  useEffect(()=>{
+    if(!invalidFeedback)return;
+    invalidMotion.stopAnimation();invalidMotion.setValue(0);
+    Animated.timing(invalidMotion,{toValue:1,duration:420,useNativeDriver:true}).start();
+  },[invalidFeedback,invalidMotion]);
+  useEffect(()=>{
+    if(!message)return;
+    const timer=setTimeout(()=>setMessage(''),6000);
+    return ()=>clearTimeout(timer);
+  },[message]);
+  useEffect(()=>{
+    const subscription=BackHandler.addEventListener('hardwareBackPress',()=>{
+      if(autoRunning)return true;
+      if(screen==='mini'&&miniKind==='hidden'){setMiniKind('memory');return true;}
+      if(screen!=='garden'){setScreen('garden');return true;}
+      return false;
+    });
+    return ()=>subscription.remove();
+  },[screen,miniKind,autoRunning]);
+  function rejectMove(reason:string){setMessage(reason);setInvalidFeedback(count=>count+1);}
+  const [zoom,setZoom] = useState(1);
+  const [measuredGardenHeight,setMeasuredGardenHeight] = useState(0);
+  const [offset,setOffset] = useState({x:0,y:0});
+  const [placed,setPlaced] = useState<DecorationPlacement[]>([]);
+  const [gardenTool,setGardenTool] = useState<0|1|2|3|4|null>(null);
+  const [gardenToolsOpen,setGardenToolsOpen]=useState(false);
+  const [gardenChapter,setGardenChapter]=useState<0|1|2>(0);
+  const [movingDecoration,setMovingDecoration] = useState<string|null>(null);
+  const panOrigin = useRef({x:0,y:0});
+  const gardenViewportRef=useRef({width:1,height:1,zoom:1});
+  const pan = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (_,g)=>Math.abs(g.dx)>8 || Math.abs(g.dy)>8,
+    onPanResponderGrant:()=>{panOrigin.current=offsetRef.current;},
+    onPanResponderMove:(_,g)=>{
+      const viewport=gardenViewportRef.current;
+      setOffset(clampGardenOffset({x:panOrigin.current.x+g.dx,y:panOrigin.current.y+g.dy},viewport.zoom,viewport.width,viewport.height));
+    },
+  })).current;
+  const offsetRef = useRef(offset);
+  offsetRef.current=offset;
+  const {width,height} = useWindowDimensions();
+  const {landscape,gardenWidth,cardWidth,cardHeight,tableauHeight}=cozyLayout(width-insets.left-insets.right,height,settings.cardSize);
+  const navBottom=Math.max(insets.bottom,8);
+  const hiddenSceneWidth=Math.max(hiddenViewport.width,hiddenViewport.height*330/470);
+  const hiddenSceneHeight=hiddenSceneWidth*470/330;
+  // Six full-size bottom cards plus the action buttons fit side-by-side on wider phones.
+  const wideLandscapeDock=landscape&&width>=840;
+  const animationFactor={calm:1.5,normal:1,fast:0.6}[settings.animationSpeed];
+  const won=isWon(game);
+  // Draw-three shows the two cards under the playable one.
+  const fanStep=Math.round(cardWidth*0.22);
+  const wasteFan=game.drawCount===3?Math.min(2,Math.max(0,game.waste.length-1)):0;
+  const claimable=quests(ledger,placed.length,questEvents).filter(q=>q.complete&&!q.claimed).length;
+  useEffect(()=>{
+    victoryProgress.stopAnimation();
+    if(!loaded||!won){victoryProgress.setValue(0);return;}
+    victoryProgress.setValue(0);
+    Animated.spring(victoryProgress,{toValue:1,friction:5,tension:32/animationFactor,useNativeDriver:true}).start();
+  },[loaded,won,game.seed,victoryProgress,animationFactor]);
+  const gardenHeight=measuredGardenHeight || Math.max(200,height-124);
+  gardenViewportRef.current={width:gardenWidth,height:gardenHeight,zoom};
+  useEffect(()=>setOffset(current=>clampGardenOffset(current,zoom,gardenWidth,gardenHeight)),[zoom,gardenWidth,gardenHeight]);
+  const month=new Date().getMonth();
+  const actualSeason=season==='auto'?(month===11||month<2?'winter':month<5?'spring':month<8?'summer':'autumn'):season;
+  const gardenScene=gardenChapter===1?'spring':gardenChapter===2?'winter':actualSeason;
+
+  function placeInGarden(x:number,y:number){
+    // SVG art and touch surface share the same scaled coordinate system.
+    const nx=Math.max(0.04,Math.min(0.94,x/gardenWidth));
+    const ny=Math.max(0.08,Math.min(0.91,y/gardenHeight));
+    if(movingDecoration){
+      setPlaced(items=>items.map(item=>item.id===movingDecoration?{...item,x:nx,y:ny}:item));
+      setMovingDecoration(null);
+      setMessage('Dekoration flyttet og gemt');
+    }else if(gardenTool!==null){
+      if(placed.length>=64){setMessage('Haven er fuld');return;}
+      if(gardenTool>=3){
+        if(!specialDecorationUnlocked(ledger,gardenTool as 3|4)){setMessage('Hent først milepælsbelønningen under Opgaver');return;}
+        if(placed.some(item=>item.kind===gardenTool)){setMessage('Denne særlige dekoration er allerede placeret');return;}
+      }
+      const id=`decor-${Date.now()}-${placed.length}`;
+      try{
+        if(gardenTool<3)setLedger(record(ledger,{id:`garden-purchase-${id}`,type:'spend',amount:5,reason:'Havedekoration'}));
+        setPlaced([...placed,{id,kind:gardenTool,x:nx,y:ny,chapter:gardenChapter}]);
+        setMessage(gardenTool>=3?'Særlig dekoration placeret ✨':'Dekoration placeret for 5 Lysglimt');
+      }catch{setMessage('Du skal bruge 5 Lysglimt for at placere en dekoration');}
+      setGardenTool(null);
+    }
+  }
+  function removeDecoration(id:string){
+    const item=placed.find(d=>d.id===id);if(!item)return;
+    setPlaced(items=>items.filter(d=>d.id!==id));setMovingDecoration(null);
+    if(item.kind<3&&ledger.entries.some(entry=>entry.id===`garden-purchase-${id}`)){
+      setLedger(previous=>record(previous,{id:`garden-refund-${id}`,type:'earn',amount:5,reason:'Havedekoration fjernet'}));
+      setMessage('Dekoration fjernet · 5 Lysglimt retur');
+    }else setMessage('Dekoration fjernet');
+  }
+  function dragGardenDecoration(id:string,dx:number,dy:number){
+    if(Math.abs(dx)<6&&Math.abs(dy)<6)return;
+    setPlaced(items=>items.map(item=>item.id===id?moveGardenDecoration(item,dx,dy,zoom,gardenWidth,gardenHeight):item));
+    setMovingDecoration(null);setGardenTool(null);
+    setMessage('Dekoration flyttet og gemt');
+  }
+
+  function unreadable(file:string,block:(blocked:boolean)=>void){
+    if(quarantine(file))setMessage('En gemt fil kunne ikke læses. Den er lagt til side, og den del starter forfra.');
+    else{block(true);setMessage('En gemt fil kunne ikke læses, og nye ændringer kan ikke gemmes.');}
+  }
+  useEffect(()=>{
+    let mounted=true;
+    loadGame(nativeSaveStore).then(saved=>{
+      if (!mounted) return;
+      if(saved){setGame(saved.solitaire);setLedger(saved.rewards);}
+    }).catch(()=>{if(mounted){unreadable('cozy-v3-save.json',setSaveBlocked);}})
+      .finally(()=>{if(mounted)setLoaded(true);});
+    return ()=>{mounted=false;};
+  },[]);
+
+  useEffect(()=>{
+    if(!loaded||saveBlocked)return;
+    saveGame(nativeSaveStore,game,ledger).catch(()=>setMessage('Kunne ikke gemme spillet på enheden.'));
+  },[game,ledger,loaded,saveBlocked]);
+  useEffect(()=>{
+    let mounted=true;
+    readQuestEvents().then(events=>{if(mounted)setQuestEvents(pruneQuestEvents(events));})
+      .catch(()=>{if(mounted){unreadable('cozy-v3-quest-events.json',setQuestEventsBlocked);}})
+      .finally(()=>{if(mounted)setQuestEventsLoaded(true);});
+    return ()=>{mounted=false;};
+  },[]);
+  useEffect(()=>{
+    if(questEventsLoaded&&!questEventsBlocked)writeQuestEvents(questEvents).catch(()=>setMessage('Opgavefremskridt kunne ikke gemmes.'));
+  },[questEvents,questEventsLoaded,questEventsBlocked]);
+  function trackQuest(kind:QuestEventKind,id:string){
+    setQuestEvents(previous=>recordQuestEvent(previous,{kind,id,at:new Date().toISOString()}));
+  }
+
+  useEffect(()=>{
+    let mounted=true;
+    readGarden().then(items=>{if(mounted)setPlaced(items);})
+      .catch(()=>{if(mounted){unreadable('cozy-v3-garden.json',setGardenSaveBlocked);}})
+      .finally(()=>{if(mounted)setGardenLoaded(true);});
+    return ()=>{mounted=false;};
+  },[]);
+
+  useEffect(()=>{
+    if(gardenLoaded&&!gardenSaveBlocked)writeGarden(placed).catch(()=>setMessage('Havens ændringer kunne ikke gemmes.'));
+  },[placed,gardenLoaded,gardenSaveBlocked]);
+
+  useEffect(()=>{
+    let mounted=true;
+    readMemory().then(game=>{if(mounted&&game)setMemory(game);})
+      .catch(()=>{if(mounted){unreadable('cozy-v3-memory.json',setMemorySaveBlocked);}})
+      .finally(()=>{if(mounted)setMemoryLoaded(true);});
+    return ()=>{mounted=false;};
+  },[]);
+  useEffect(()=>{
+    if(memoryLoaded&&!memorySaveBlocked)writeMemory(memory).catch(()=>setMessage('Vendespillet kunne ikke gemmes.'));
+  },[memory,memoryLoaded,memorySaveBlocked]);
+  useEffect(()=>{
+    let mounted=true;
+    readSettings().then(value=>{if(mounted)setSettings(value);})
+      .catch(()=>{if(mounted){unreadable('cozy-v3-settings.json',setSettingsSaveBlocked);}})
+      .finally(()=>{if(mounted)setSettingsLoaded(true);});
+    return ()=>{mounted=false;};
+  },[]);
+  useEffect(()=>{
+    if(settingsLoaded&&!settingsSaveBlocked)writeSettings(settings).catch(()=>setMessage('Indstillinger kunne ikke gemmes.'));
+  },[settings,settingsLoaded,settingsSaveBlocked]);
+  useEffect(()=>{
+    if(!memoryLoaded||memory.revealed.length!==2||memory.tiles[memory.revealed[0]]===memory.tiles[memory.revealed[1]])return;
+    const timer=setTimeout(()=>setMemory(current=>hideMismatch(current)),800);
+    return ()=>clearTimeout(timer);
+  },[memory,memoryLoaded]);
+  useEffect(()=>{
+    if(!loaded||!memoryLoaded||!memoryWon(memory))return;
+    setLedger(previous=>record(previous,{id:`memory-win-${memory.round}`,type:'earn',amount:5,reason:'Skovens vendespil'}));
+    if(questEventsLoaded)trackQuest('mini-win',`memory-win-${memory.round}`);
+  },[memory,loaded,memoryLoaded,questEventsLoaded]);
+
+  function flipMemory(index:number){
+    if(memory.revealed.length===2&&memory.tiles[memory.revealed[0]]!==memory.tiles[memory.revealed[1]])return;
+    setMemory(current=>revealMemory(current,index));
+  }
+  function claimQuest(id:string,reward:number){
+    const current=quests(ledger,placed.length,questEvents).find(q=>q.id===id);
+    if(!current?.complete||current.claimed||current.reward!==reward)return;
+    try{setLedger(previous=>record(previous,{id:`quest-${id}`,type:'earn',amount:reward,reason:'Opgave fuldført'}));
+      if(id.endsWith('-bonus')){
+        celebrationScale.setValue(0.3);setDailyCelebration(true);
+        Animated.sequence([Animated.spring(celebrationScale,{toValue:1.15,friction:4,useNativeDriver:true}),
+          Animated.timing(celebrationScale,{toValue:1,duration:300,useNativeDriver:true})]).start();
+        setTimeout(()=>setDailyCelebration(false),2300);
+      }
+    }
+    catch{setMessage('Belønningen kunne ikke indløses');}
+  }
+
+  useEffect(()=>{
+    if(!loaded || !isWon(game))return;
+    const mode=solitaireModes[activeModeIndex(game.drawCount,game.maxPasses)];
+    setLedger(previous=>record(previous,{id:`solitaire-win-${mode.id}-${game.seed}`,type:'earn',amount:25,reason:`${mode.title} gennemført`}));
+    if(questEventsLoaded){trackQuest('solitaire-win',`solitaire-win-${mode.id}-${game.seed}`);
+      if(game.drawCount===3)trackQuest('three-win',`three-win-${game.seed}`);}
+  },[game,loaded,questEventsLoaded]);
+  function startSolitaire(index:number,applyPreference=false){
+    if(!modeUnlocked(ledger,index)){setMessage('Gennemfør fem kabaler for at låse Udfordring op');return;}
+    stopVisualCue();const effectiveIndex=applyPreference&&index<2?(settings.drawPreference===3?1:0):index;
+    const mode=solitaireModes[effectiveIndex];
+    setGame(newGame(Date.now(),index===2?settings.drawPreference:mode.drawCount,mode.maxPasses));setChosen(null);setMessage('');
+  }
+  function confirmNewGame(start:()=>void){
+    if(game.moves===0||isWon(game)){start();return;}
+    Alert.alert('Nyt spil?','Det igangværende spil går tabt.',[{text:'Fortsæt spillet',style:'cancel'},{text:'Nyt spil',onPress:start}]);
+  }
+  function collectGlow(index:number){
+    if(glowTried.includes(index))return;
+    setGlowTried(previous=>[...previous,index]);
+    if(!glowTargets(glowRound,glowLevel).includes(index))return;
+    const found=[...glowFound,index];setGlowFound(found);
+    if(found.length===5){setLedger(previous=>record(previous,{id:`mini-glow-${glowRound}`,type:'earn',amount:5,reason:'Lysglimtjagt fuldført'}));trackQuest('mini-win',`mini-glow-${glowRound}`);}
+  }
+  function answerSeason(index:number){
+    if(seasonPending.current||seasonAnswer!==null)return;
+    seasonPending.current=true;
+    setSeasonAnswer(index);
+    let completed=false;
+    if(index===seasonQuestion(seasonRound).correct){
+      const next=seasonStreak+1;
+      setSeasonStreak(next);
+      if(next===3){completed=true;setLedger(previous=>record(previous,{id:`mini-season-${seasonRound}`,type:'earn',amount:5,reason:'Tre korrekte årstidssvar'}));trackQuest('mini-win',`mini-season-${seasonRound}`);}
+    }else setSeasonStreak(0);
+    setTimeout(()=>{
+      setSeasonRound(previous=>previous+1);
+      setSeasonAnswer(null);
+      if(completed)setSeasonStreak(0);
+      seasonPending.current=false;
+    },1800);
+  }
+  function findHiddenObject(index:number){
+    const targets=hiddenTargetIds(hiddenRound,hiddenRoom);
+    if(!targets.includes(index)||hiddenFound.includes(index))return;
+    const next=[...hiddenFound,index];setHiddenFound(next);
+    if(next.length===5){
+      setLedger(previous=>record(previous,{id:`mini-hidden-${hiddenRound}`,type:'earn',amount:5,reason:`${hiddenRoomTitle(hiddenRoom)}: fem ting fundet`}));
+      trackQuest('mini-win',`mini-hidden-${hiddenRound}`);
+      setHiddenUnlockedRoom(previous=>Math.max(previous,Math.min(hiddenRoomCount,hiddenRoom+1)));
+    }
+  }
+
+  function move(to:'tableau' | 'foundation',index:number) {
+    if(chosen)executeMove(chosen,to,index);
+  }
+  function stopVisualCue(){
+    effectToken.current++;
+    hintPulseAnimation.current?.stop();hintGhostAnimation.current?.stop();
+    flightProgress.stopAnimation();ringPulse.stopAnimation();setFlight(null);
+  }
+  async function locateFlight(state:State,action:Move,mode:'hint'|'finish'|'move'):Promise<boolean>{
+    const visual=cardForVisualMove(state,action);
+    if(!visual)return false;
+    const source=action.kind==='draw'?stockView.current:action.kind==='recycle'||action.kind==='waste'?wasteView.current:cardViews.current[visual.id];
+    const destination=action.kind==='draw'?wasteView.current:action.kind==='recycle'?stockView.current:
+      action.kind==='foundation'?tableauTargets.current[action.to]:
+      action.to==='foundation'?foundationTargets.current[action.index]:tableauTargets.current[action.index];
+    const [start,end,base]=await Promise.all([measure(source),measure(destination),measure(effectSurface.current)]);
+    if(!start||!end||!base)return false;
+    setFlight({card:visual,run:action.kind==='tableau'?state.tableau[action.from].slice(action.at):[visual],faceUp:visual.up&&action.kind!=='recycle',mode,
+      toFoundation:(action.kind==='waste'||action.kind==='tableau')&&action.to==='foundation',
+      from:{...start,x:start.x-base.x,y:start.y-base.y},
+      dx:end.x-start.x,dy:end.y+tableauLandingOffset(state,action)-start.y});
+    return true;
+  }
+  async function playFinish(){
+    if(!canAutoFinish(game)||autoRunning)return;
+    stopVisualCue();setAutoRunning(true);setChosen(null);skipFinish.current=false;setMessage('Tryk på bordet for at springe animationen over');
+    let current=game;
+    try{
+      for(let step=0;step<52;step++){
+        const action=legalMoves(current).find(candidate=>(candidate.kind==='waste'||candidate.kind==='tableau')&&candidate.to==='foundation');
+        if(!action)break;
+        const located=!skipFinish.current&&await locateFlight(current,action,'finish');
+        if(located){
+          flightProgress.setValue(0);
+          await new Promise<void>(resolve=>setTimeout(resolve,35));
+          await new Promise<void>(resolve=>Animated.timing(flightProgress,{toValue:1,duration:Math.round(Math.max(150,360-step*8)*animationFactor),easing:Easing.inOut(Easing.cubic),useNativeDriver:true}).start(()=>resolve()));
+        }
+        current=applyMove(current,action);
+        trackQuest('move',`move-${current.seed}-${current.moves}`);
+        setGame(current);setFlight(null);
+        if(!skipFinish.current)await new Promise<void>(resolve=>setTimeout(resolve,40));
+      }
+      setMessage(isWon(current)?'✨ Fantastisk! Kabalen er fuldført! ✨':'Automatisk tømning er afsluttet');
+    }finally{setAutoRunning(false);setFlight(null);}
+  }
+  async function animateLegalMove(action:Move,instant=false){
+    if(autoRunning)return;
+    stopVisualCue();setChosen(null);setAutoRunning(true);
+    try{
+      const located=!instant&&await locateFlight(game,action,'move');
+      if(located){
+        const toFoundation=(action.kind==='waste'||action.kind==='tableau')&&action.to==='foundation';
+        flightProgress.setValue(0);
+        await new Promise<void>(resolve=>setTimeout(resolve,20));
+        await new Promise<void>(resolve=>Animated.timing(flightProgress,{toValue:1,duration:Math.round((toFoundation?560:400)*animationFactor),easing:Easing.out(Easing.cubic),useNativeDriver:true}).start(()=>resolve()));
+      }
+      trackQuest('move',`move-${game.seed}-${game.moves+1}`);
+      setGame(current=>applyMove(current,action));setMessage('');
+    }finally{setFlight(null);setAutoRunning(false);}
+  }
+  function autoMove(source:Source){
+    if(autoRunning)return;stopVisualCue();
+    const action=autoPlace(game,source);
+    if(action){void animateLegalMove(action);}
+    else rejectMove('Ingen lovlig plads til dette kort');
+  }
+  function executeMove(source:Source,to:'tableau'|'foundation',index:number,instant=false){
+    if(autoRunning)return;stopVisualCue();
+    if((source.kind==='foundation'&&to==='foundation')||(source.kind==='tableau'&&to==='tableau'&&source.from===index)){setChosen(null);return;}
+    const action:Move = source.kind === 'waste' ? {kind:'waste',to,index} :
+      source.kind === 'foundation' ? {kind:'foundation',from:source.from,to:index} :
+        {kind:'tableau',from:source.from,at:source.at,to,index};
+    if (legalMoves(game).some(m => JSON.stringify(m) === JSON.stringify(action))) {
+      void animateLegalMove(action,instant);
+    } else rejectMove('Ulovligt træk');
+    setChosen(null);
+  }
+  function dropCard(source:Source,x:number,y:number){
+    const targets=[...foundationTargets.current.map((view,index)=>({view,index,to:'foundation' as const})),
+      ...tableauTargets.current.map((view,index)=>({view,index,to:'tableau' as const}))].filter(t=>t.view);
+    let pending=targets.length;
+    let winner:({index:number;to:'foundation'|'tableau'})|null=null;
+    if(!pending)return;
+    targets.forEach(target=>target.view!.measureInWindow((left,top,w,h)=>{
+      if(x>=left&&x<=left+w&&y>=top&&y<=top+h&&!winner)winner={index:target.index,to:target.to};
+      pending--;
+      if(pending===0){
+        const chosenTarget=winner as {index:number;to:'foundation'|'tableau'}|null;
+        if(chosenTarget)executeMove(source,chosenTarget.to,chosenTarget.index,true);
+        else rejectMove('Slip kortet på en bunke');
+      }
+    }));
+  }
+  function draw() {
+    if(autoRunning)return;stopVisualCue();
+    const kind = game.stock.length ? 'draw' : 'recycle';
+    if (legalMoves(game).some(m => m.kind === kind)){trackQuest('move',`move-${game.seed}-${game.moves+1}`);setGame(applyMove(game,{kind}));setChosen(null);}
+    else rejectMove(game.maxPasses!==null&&game.passes>=game.maxPasses&&game.waste.length?'Bunken kan ikke vendes flere gange':'Ingen flere kort at trække');
+  }
+  function showHint(){
+    if(autoRunning)return;stopVisualCue();
+    const candidate=hint(game).move;
+    if(!candidate){setMessage('Ingen lovlige træk');return;}
+    const token=effectToken.current;
+    void locateFlight(game,candidate,'hint').then(located=>{
+      if(!located||token!==effectToken.current)return;
+      ringPulse.setValue(0);flightProgress.setValue(0);
+      hintPulseAnimation.current=Animated.loop(Animated.sequence([
+        Animated.timing(ringPulse,{toValue:1,duration:Math.round(430*animationFactor),useNativeDriver:true}),
+        Animated.timing(ringPulse,{toValue:0,duration:Math.round(430*animationFactor),useNativeDriver:true}),
+      ]),{iterations:3});
+      hintGhostAnimation.current=Animated.loop(Animated.sequence([
+        Animated.delay(130),
+        Animated.timing(flightProgress,{toValue:1,duration:Math.round(1100*animationFactor),easing:Easing.inOut(Easing.cubic),useNativeDriver:true}),
+        Animated.timing(flightProgress,{toValue:0,duration:1,useNativeDriver:true}),
+      ]),{iterations:2});
+      hintPulseAnimation.current.start();
+      hintGhostAnimation.current.start(()=>{if(token===effectToken.current)setFlight(null);});
+    });
+    if(candidate.kind==='draw'){setMessage('Træk et kort fra bunken øverst til venstre');return;}
+    if(candidate.kind==='recycle'){setMessage('Vend den tomme trækbunke');return;}
+    setChosen(null);
+    if(candidate.kind==='foundation'){
+      setMessage(`Flyt fra grundbunke ${candidate.from+1} til kolonne ${candidate.to+1}`);
+      return;
+    }
+    setMessage(`Flyt til ${candidate.to==='foundation'?'grundbunke':'kolonne'} ${candidate.index+1}`);
+  }
+  function card(value:import('../src/domain/solitaire/klondike').Card,onPress:()=>void,source?:Source,run?:import('../src/domain/solitaire/klondike').Card[],onLongHold?:()=>void) {
+    return <View ref={view=>{cardViews.current[value.id]=view;}} style={{width:cardWidth,height:cardHeight}}><DraggableCard card={value} width={cardWidth} height={cardHeight} cardStyle={settings.cardStyle} back={settings.cardBack} onTap={onPress}
+      onLongHold={onLongHold}
+      onDoubleTap={settings.autoMove&&settings.doubleTap&&source&&value.up?()=>autoMove(source):undefined}
+      floating={dragVisual?.id===value.id||(!!flight&&flight.mode!=='hint'&&flight.run.some(moving=>moving.id===value.id))}
+      onDragChange={source?active=>{
+        setDraggingCard(active?value.id:null);
+        const token=++dragToken.current;
+        if(!active){setDragVisual(null);return;}
+        dragDelta.current={x:0,y:0};dragXY.setValue({x:0,y:0});
+        void Promise.all([measure(cardViews.current[value.id]),measure(effectSurface.current)]).then(([start,base])=>{
+          if(token!==dragToken.current||!start||!base)return;
+          dragXY.setValue(dragDelta.current);
+          setDragVisual({id:value.id,card:value,run:run??[value],x:start.x-base.x,y:start.y-base.y});
+        });
+      }:undefined}
+      onDragMove={source?(dx,dy)=>{dragDelta.current={x:dx,y:dy};dragXY.setValue({x:dx,y:dy});}:undefined}
+      run={run}
+      onDrop={source&&value.up?(x,y)=>dropCard(source,x,y):undefined}/>
+      {chosen&&source&&chosen.kind===source.kind&&chosen.from===source.from&&(source.kind!=='tableau'||source.at>=chosen.at)&&<View pointerEvents="none" style={[StyleSheet.absoluteFill,styles.chosenCard]}/>}</View>;
+  }
+  useEffect(()=>{
+    if(!settings.autoHints||screen!=='cards'||autoRunning||draggingCard||isWon(game))return;
+    const timer=setTimeout(()=>showHint(),9000);
+    return ()=>clearTimeout(timer);
+  },[game,screen,settings.autoHints,autoRunning,draggingCard]);
+  return <ImageBackground source={screen==='cards'?solitaireTable:gardenIllustrations[screen==='garden'?gardenScene:actualSeason]} resizeMode="cover" style={[styles.root,{paddingTop:insets.top,paddingLeft:insets.left},landscape&&styles.landscapeRoot]}>
+    <StatusBar style={screen==='cards'||(screen==='mini'&&miniKind==='hidden')?'light':'dark'}/>
+    {screen === 'garden' ? <View style={styles.garden} onLayout={event=>{
+      const nextHeight=event.nativeEvent.layout.height;
+      setMeasuredGardenHeight(current=>Math.abs(current-nextHeight)>1?nextHeight:current);
+    }}>
+      <View style={{flex:1,overflow:'hidden'}} {...pan.panHandlers}>
+        <Pressable onPress={event=>placeInGarden(event.nativeEvent.locationX,event.nativeEvent.locationY)}
+          style={{width:gardenWidth,height:gardenHeight,transform:[{translateX:offset.x},{translateY:offset.y},{scale:zoom}]}}>
+          <Image source={gardenIllustrations[gardenScene]} resizeMode="cover" style={{width:gardenWidth,height:gardenHeight}}/>
+          {placed.filter(item=>(item.chapter??0)===gardenChapter).map(item=>{const art=decorations[item.kind].image;return <View key={item.id}
+            style={{position:'absolute',left:gardenWidth*item.x-42,top:gardenHeight*item.y-42}}>
+            <DraggableDecoration image={art} name={decorations[item.kind].name} zoom={zoom}
+              selected={movingDecoration===item.id}
+              onTap={()=>{setGardenTool(null);setMovingDecoration(item.id);setMessage('Træk dekorationen med fingeren, eller tryk et nyt sted i haven');}}
+              onDrop={(dx,dy)=>dragGardenDecoration(item.id,dx,dy)}/>
+          </View>;})}
+        </Pressable>
+      </View>
+      <View style={[styles.hud,landscape&&styles.landscapeHud]}>
+        <View style={styles.hudText}><Text style={styles.title}>{gardenChapters[gardenChapter].title}</Text><Text>Lysglimt ✨ {balance(ledger)}</Text><Text style={styles.tabText}>{balance(ledger)<5&&placed.length===0?'Vind kabaler for at optjene Lysglimt til haven':`Dekorationer: ${placed.length} · pris 5 ✨`}</Text></View>
+      </View>
+      <View style={styles.chapterPicker}>{gardenChapters.map(chapter=>{const unlocked=unlockedChapter(ledger,chapter.id);return <Pressable key={chapter.id} disabled={!unlocked} style={({pressed})=>[styles.chapterChip,gardenChapter===chapter.id&&styles.chapterChipActive,!unlocked&&styles.chapterChipLocked,pressed&&styles.pressed]} onPress={()=>{setGardenChapter(chapter.id);setGardenTool(null);setMovingDecoration(null);setZoom(1);setOffset({x:0,y:0});}}><View pointerEvents="none" style={styles.gloss}/><Text style={[styles.chapterChipText,gardenChapter===chapter.id&&styles.activeText]}>{unlocked?chapter.title:`🔒 ${chapter.title} · ${chapter.requiredWins} sejre`}</Text></Pressable>;})}</View>
+      <View style={[styles.miniLauncher,landscape&&styles.landscapeMiniLauncher]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Vis minispil" onPress={()=>setMiniMenuOpen(open=>!open)} style={styles.miniLauncherButton}>
+          <Image source={tabs[2].icon} style={{width:38,height:38}} resizeMode="contain"/><Text style={styles.miniLauncherText}>Minispil {miniMenuOpen?'⌃':'⌄'}</Text>
+        </Pressable>
+        {miniMenuOpen&&<View style={styles.miniLauncherList}>{[
+          {kind:'memory',title:'🌸 Skovens vendespil'},
+          {kind:'glow',title:'✨ Lysglimtjagt'},
+          {kind:'season',title:'🍂 Årstidsquiz'},
+          {kind:'hidden',title:'🔎 Find fem ting'},
+        ].map(item=><Pressable key={item.kind} style={styles.miniLauncherItem} onPress={()=>{setMiniKind(item.kind as typeof miniKind);setScreen('mini');setMiniMenuOpen(false);}}>
+          <Text style={styles.miniLauncherText}>{item.title}</Text>
+        </Pressable>)}</View>}
+      </View>
+      <View style={[styles.gardenTools,landscape&&styles.landscapeGardenTools]}>
+        {gardenTool!==null||movingDecoration!==null?<>
+          <Text style={styles.panelCaption}>Tryk i haven for at {movingDecoration?'flytte':'placere'}</Text>
+          <View style={styles.actions}>
+            {movingDecoration&&<CozyButton label="Fjern" compact onPress={()=>removeDecoration(movingDecoration)}/>}
+            <CozyButton label="Annullér" compact secondary onPress={()=>{setGardenTool(null);setMovingDecoration(null);}}/>
+          </View>
+        </>:!gardenToolsOpen?<CozyButton wide label="Indret haven ⌃" onPress={()=>setGardenToolsOpen(true)}/>:<>
+        <CozyButton wide secondary label="Skjul ⌄" onPress={()=>setGardenToolsOpen(false)}/>
+        {placed.some(item=>(item.chapter??0)===gardenChapter)&&<View style={styles.placedPicker}>
+          <Text style={styles.placedPickerLabel}>Flyt en placeret dekoration:</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{maxWidth:gardenWidth-40}}
+            contentContainerStyle={{gap:6,paddingHorizontal:3,paddingVertical:3}}>
+            {placed.filter(item=>(item.chapter??0)===gardenChapter).map((item,index)=><Pressable key={item.id} accessibilityRole="button"
+              accessibilityLabel={`Vælg ${decorations[item.kind].name} nummer ${index+1} til flytning`}
+              onPress={()=>{setMovingDecoration(item.id);setGardenTool(null);setMessage('Tryk på et nyt sted i haven');}}
+              style={[styles.placedChip,movingDecoration===item.id&&styles.placedChipActive]}>
+              <Text style={styles.placedChipText}>{decorations[item.kind].name} {index+1}</Text>
+            </Pressable>)}
+          </ScrollView>
+        </View>}
+        <View style={styles.actions}>
+          <CozyButton label="− Zoom" compact secondary onPress={()=>setZoom(v=>Math.max(1,v-0.25))}/>
+          <CozyButton label="Nulstil" compact secondary onPress={()=>{setZoom(1);setOffset({x:0,y:0});}}/>
+          <CozyButton label="+ Zoom" compact secondary onPress={()=>setZoom(v=>Math.min(2.5,v+0.25))}/>
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.actions}>{decorations.map((d,i)=><Pressable key={d.name}
+          style={[styles.decorButton,gardenTool===i&&styles.selected,i>=3&&!specialDecorationUnlocked(ledger,i as 3|4)&&styles.lockedDecoration]} onPress={()=>{
+            if(i>=3&&!specialDecorationUnlocked(ledger,i as 3|4)){setMessage(i===3?'Skovven låses op med milepælen "5 kabalesejre" under Opgaver':'Vinterven låses op med milepælen "En blomstrende have · 10" under Opgaver');return;}
+            setGardenTool(i as 0|1|2|3|4);setMovingDecoration(null);}}
+          accessibilityLabel={`Vælg ${d.name}`}><Image source={d.image} resizeMode="contain" style={{width:52,height:52}}/><Text style={styles.tabText}>{i>=3&&!specialDecorationUnlocked(ledger,i as 3|4)?'🔒 ':''}{d.name}</Text></Pressable>)}</ScrollView>
+        </>}
+      </View>
+    </View> : screen === 'cards' ? <View style={{flex:1}}><ImageBackground source={solitaireTable} resizeMode="cover" style={StyleSheet.absoluteFill}/><ScrollView key={landscape?'cards-landscape':'cards-portrait'} style={styles.board} contentContainerStyle={[styles.boardContent,landscape&&styles.landscapeBoardContent]}>
+      <Text style={[styles.boardTitle,landscape&&styles.landscapeBoardTitle]}>{solitaireModes[activeModeIndex(game.drawCount,game.maxPasses)].title}</Text><Text style={styles.boardMeta}>Flytninger: {game.moves} · Lysglimt ✨ {balance(ledger)}{game.maxPasses!==null?` · Vendinger tilbage: ${Math.max(0,game.maxPasses-game.passes)}`:''}</Text>
+      <View style={[styles.piles,{minHeight:tableauHeight,flexGrow:landscape?0:1},landscape&&styles.landscapePiles]}>{game.tableau.map((pile,index)=><Pressable ref={view=>{tableauTargets.current[index]=view;}} key={index} onPress={()=>move('tableau',index)}
+        accessibilityLabel={`Kolonne ${index+1}`} style={{width:cardWidth,minHeight:tableauHeight,zIndex:draggingCard&&pile.some(c=>c.id===draggingCard)?100:0}}>
+        {visibleTableauIndexes(pile,expandedColumn===index).map((at,visibleIndex)=>{const value=pile[at];return <View key={value.id} style={{marginTop:visibleIndex?-cardHeight+(expandedColumn===index?40:27):0,zIndex:draggingCard===value.id?999:visibleIndex,elevation:draggingCard===value.id?15:0}}>
+          {card(value,()=>chosen?move('tableau',index):value.up&&setChosen({kind:'tableau',from:index,at}),{kind:'tableau',from:index,at},pile.slice(at),()=>setExpandedColumn(previous=>previous===index?null:index))}
+          {value.up&&visibleIndex<visibleTableauIndexes(pile).length-1&&expandedColumn!==index&&visibleTableauIndexes(pile).length<visibleTableauIndexes(pile,true).length&&
+            <Pressable accessibilityRole="button" accessibilityLabel="Vis alle kort i kolonnen" hitSlop={6} onPress={()=>setExpandedColumn(index)} style={styles.collapsedCount}><Text style={styles.columnCountText}>+{visibleTableauIndexes(pile,true).length-visibleTableauIndexes(pile).length}</Text></Pressable>}
+          {!value.up&&pile.filter(c=>!c.up).length>1&&<View pointerEvents="none" style={styles.columnCount}><Text style={styles.columnCountText}>{pile.filter(c=>!c.up).length}</Text></View>}
+        </View>;})}
+        {!pile.length&&<View style={[styles.slot,{height:cardHeight}]}><View style={[styles.emptySlot,{width:cardWidth,height:cardHeight}]}/></View>}
+      </Pressable>)}</View>
+    </ScrollView>
+    {won&&<Animated.View pointerEvents="box-none" style={[styles.victory,{opacity:victoryProgress,transform:[{scale:victoryProgress.interpolate({inputRange:[0,1],outputRange:[0.75,1]})}]}]}><Text style={styles.victoryStars}>✦ ✨ ✦</Text><Text style={styles.victoryText}>Tillykke!</Text><Text style={styles.victorySubtitle}>En vidunderlig kabale er fuldført</Text><Text style={styles.victoryStars}>✨ +25 Lysglimt ✨</Text><CozyButton wide label="Nyt spil" onPress={()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true)}/></Animated.View>}
+    <View style={[styles.solitaireDock,landscape&&styles.landscapeDock]}>
+      <View style={[styles.bottomControls,wideLandscapeDock&&styles.wideBottomControls]}>
+      <View style={[styles.bottomPiles,wideLandscapeDock&&styles.wideBottomPiles]}>
+        <View style={styles.drawZone} accessibilityLabel="Trækbunke og vendte kort">
+          <View style={styles.zoneLabels}><Text style={styles.zoneLabel}>TRÆK</Text><Text style={styles.zoneLabel}>VENDT</Text></View>
+          <View style={styles.zoneCards}>
+        <Pressable ref={view=>{stockView.current=view;}} onPress={draw} disabled={autoRunning} accessibilityLabel="Træk fra bunken" style={[styles.slot,{width:cardWidth,height:cardHeight}]}>
+          {game.stock.length ? <CardBack width={cardWidth} height={cardHeight} cardStyle={settings.cardStyle} back={settings.cardBack}/> : <><View style={[styles.emptySlot,{width:cardWidth,height:cardHeight}]}/><Text style={styles.emptyMark}>{!game.waste.length?'':game.maxPasses!==null&&game.passes>=game.maxPasses?'✕':'↻'}</Text></>}</Pressable>
+        <View style={{width:cardWidth+(game.drawCount===3?2*fanStep:0),height:cardHeight}}>
+          {game.waste.slice(-1-wasteFan,-1).map((under,i)=><View key={under.id} pointerEvents="none" style={{position:'absolute',left:i*fanStep}}><CardFace card={under} width={cardWidth} height={cardHeight} cardStyle={settings.cardStyle}/></View>)}
+          <View ref={view=>{wasteView.current=view;}} style={{position:'absolute',left:wasteFan*fanStep,width:cardWidth,height:cardHeight}}>{game.waste.length ? card(game.waste.at(-1)!,()=>setChosen({kind:'waste',from:0,at:0}),{kind:'waste',from:0,at:0}) :
+          <View style={[styles.slot,{width:cardWidth,height:cardHeight}]}><View style={[styles.emptySlot,{width:cardWidth,height:cardHeight}]}/></View>}</View></View>
+          </View>
+        </View>
+        <View style={styles.foundationZone} accessibilityLabel="Pladser til esserne">
+          <Text style={styles.zoneLabel}>ESSER · GRUNDBUNKER</Text>
+          <View style={styles.zoneCards}>
+            {game.foundations.map((pile,index)=><Pressable ref={view=>{foundationTargets.current[index]=view;}} key={index} onPress={()=>chosen?move('foundation',index):pile.length?setChosen({kind:'foundation',from:index,at:pile.length-1}):undefined}
+              accessibilityLabel={`Grundbunke ${index+1}`} style={[styles.slot,{width:cardWidth,height:cardHeight}]}>
+              {pile.length ? card(pile.at(-1)!,()=>chosen?move('foundation',index):setChosen({kind:'foundation',from:index,at:pile.length-1}),{kind:'foundation',from:index,at:pile.length-1}) : <><View style={[styles.emptySlot,{width:cardWidth,height:cardHeight}]}/><Text style={styles.emptyMark}>A</Text></>}</Pressable>)}
+          </View>
+        </View>
+      </View>
+      <View style={[styles.compactActions,wideLandscapeDock&&styles.wideCompactActions]}>
+        {[
+          {icon:'↶',label:'Fortryd',disabled:autoRunning||game.history.length===0,onPress:()=>{stopVisualCue();setGame(undo(game));setChosen(null);}},
+          {icon:'✧',label:'Tip',disabled:autoRunning,onPress:showHint},
+          {icon:'⇧',label:'Auto-tøm',disabled:!settings.autoMove||!canAutoFinish(game)||autoRunning,onPress:()=>{void playFinish();}},
+          {icon:'↻',label:'Nyt spil',disabled:autoRunning,onPress:()=>confirmNewGame(()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true))},
+        ].map(action=><Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} accessibilityHint={action.label==='Fortryd'&&game.history.length===0?'Tilgængelig efter dit første træk':action.label==='Auto-tøm'&&!canAutoFinish(game)?'Tilgængelig når resten af kabalen kan afsluttes automatisk':undefined} accessibilityState={{disabled:action.disabled}} disabled={action.disabled} onPress={action.onPress}
+          style={({pressed})=>[styles.iconAction,action.disabled&&styles.iconActionDisabled,pressed&&styles.pressed]}><View pointerEvents="none" style={styles.gloss}/><Text style={styles.iconActionGlyph}>{action.icon}</Text><Text style={styles.iconActionLabel}>{action.label}</Text></Pressable>)}
+      </View>
+      </View>
+      {!!message&&<Animated.View style={[styles.feedbackMessage,invalidFeedback>0&&['Ulovligt træk','Slip kortet på en bunke','Ingen lovlig plads til dette kort','Ingen flere kort at trække','Bunken kan ikke vendes flere gange'].includes(message)&&styles.invalidMessage,
+        {transform:[{translateX:invalidMotion.interpolate({inputRange:[0,0.2,0.4,0.6,0.8,1],outputRange:[0,-6,5,-3,2,0]})}]}]}>
+        <Text numberOfLines={1} style={[styles.boardInfo,landscape&&styles.landscapeInfo]}>{message}</Text>
+      </Animated.View>}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.modePicker}>
+        {solitaireModes.map((mode,index)=>{const unlocked=modeUnlocked(ledger,index);const selected=index===activeModeIndex(game.drawCount,game.maxPasses);return <Pressable key={mode.id} accessibilityRole="button" accessibilityState={{disabled:!unlocked,selected}} disabled={!unlocked||autoRunning} style={({pressed})=>[styles.modeButton,selected&&styles.modeButtonActive,!unlocked&&styles.modeButtonLocked,pressed&&styles.pressed]} onPress={()=>confirmNewGame(()=>{if(index<2)setSettings(current=>({...current,drawPreference:index===1?3:1}));startSolitaire(index);})}>
+          <View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,selected&&styles.activeText]}>{unlocked?mode.title:`🔒 ${mode.title}`}</Text>
+          <Text style={[styles.modeSmall,selected&&styles.activeText]}>{unlocked?mode.description:`${totalSolitaireWins(ledger)}/5 sejre`}</Text>
+        </Pressable>;})}
+      </ScrollView>
+    </View>{autoRunning&&<Pressable accessibilityLabel="Spring animation over" onPress={()=>{skipFinish.current=true;}} style={StyleSheet.absoluteFill}/>}</View> : screen==='mini' ? <ImageBackground source={gardenIllustrations[actualSeason]} resizeMode="cover" style={{flex:1}}>
+      <ScrollView style={styles.board} contentContainerStyle={{paddingHorizontal:landscape?8:10,paddingBottom:24,paddingTop:landscape?12:62,alignItems:'center'}}>
+        <View style={[styles.illustratedPanel,{width:'100%',maxWidth:landscape?540:390}]}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.miniTabs}>{[{id:'memory',label:'Vendespil'},{id:'glow',label:'Lysglimtjagt'},{id:'season',label:'Årstidsquiz'},{id:'hidden',label:'Find 5 ting'}].map(item=><Pressable key={item.id} onPress={()=>setMiniKind(item.id as typeof miniKind)} style={({pressed})=>[styles.miniTab,miniKind===item.id&&styles.miniTabActive,pressed&&styles.pressed]}><View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,miniKind===item.id&&styles.activeText]}>{item.label}</Text></Pressable>)}</ScrollView>
+          {miniKind==='memory'?<MemoryBoard game={memory} onFlip={flipMemory} landscape={landscape} onNew={()=>setMemory(current=>newMemoryGame(Math.max(Date.now(),current.round+1),nextMemoryLevel(current)))}/>:
+          miniKind==='glow'?<View style={styles.miniGameContent}><Text style={styles.title}>✨ Lysglimtjagt</Text><Text style={styles.panelCaption}>Niveau {glowLevel} af 4 · Kig grundigt efter fem Lysglimt i skoven</Text><ImageBackground source={gardenIllustrations[actualSeason]} resizeMode="cover" imageStyle={{borderRadius:18}} style={styles.glowForest}>
+            {glowPositions(glowRound,glowLevel).map((position,index)=>{
+              const found=glowFound.includes(index);
+              const tried=glowTried.includes(index);
+              const scenery=['🌿','🍄','🌸','🍃','🌼','🪵','🌱','🍂','🦋','🌳','🌾','🍀'];
+              return <Pressable key={index} accessibilityRole="button" accessibilityLabel={found?'Lysglimt fundet':'Undersøg skoven'} onPress={()=>collectGlow(index)} style={[styles.glowForestSpot,{left:`${position.x}%`,top:`${position.y}%`}] }>
+                <Text style={{fontSize:found?32:position.size,opacity:tried&&!found?0.3:found?1:0.83}}>{found?'✨':tried?'🍂':scenery[(index*7+glowRound)%scenery.length]}</Text>
+              </Pressable>;
+            })}
+          </ImageBackground><Text style={styles.panelCaption}>{glowFound.length}/5 fundet {glowFound.length===5?'· +5 Lysglimt!':''}</Text><CozyButton wide label={glowFound.length===5&&glowLevel<4?'Næste niveau':'Ny jagt'} onPress={()=>{if(glowFound.length===5)setGlowLevel(previous=>Math.min(4,previous+1));setGlowRound(Math.max(Date.now(),glowRound+1));setGlowFound([]);setGlowTried([]);}}/></View>:
+          miniKind==='season'?<View style={styles.miniGameContent}><Text style={styles.title}>🍂 Årstidsquiz</Text><Text style={styles.panelCaption}>Svar rigtigt tre gange i træk · {Math.min(3,seasonStreak)}/3</Text><Text style={styles.panelCaption}>{seasonQuestion(seasonRound).question}</Text>{seasonQuestion(seasonRound).answers.map((option,index)=><CozyButton key={option} wide secondary={seasonAnswer!==index} disabled={seasonAnswer!==null} label={option} onPress={()=>answerSeason(index)}/>)}{seasonAnswer!==null&&<Text style={styles.panelCaption}>{seasonAnswer===seasonQuestion(seasonRound).correct?(seasonStreak>=3?'Tre rigtige! +5 Lysglimt ✨':'Rigtigt! Fortsæt din stime 🌿'):`Ikke helt — det rigtige svar er ${seasonQuestion(seasonRound).answers[seasonQuestion(seasonRound).correct]}. Din stime starter forfra 🌿`}</Text>}</View>:
+          <View style={styles.miniGameContent}><Text style={styles.panelCaption}>Find fem ting åbnes i fuld skærm.</Text></View>}
+        </View>
+      </ScrollView></ImageBackground> :
+      screen==='settings'?<ImageBackground source={gardenIllustrations[actualSeason]} resizeMode="cover" style={{flex:1}}><ScrollView style={styles.board} contentContainerStyle={styles.questList}>
+        <View style={[styles.illustratedPanel,styles.settingsPanel]}>
+        <Image source={cozyAppLogo} accessibilityLabel="Cozy Solitaire logo" style={styles.brandIcon}/>
+        <Text style={styles.brandTitle}>Cozy Solitaire</Text>
+        <Text style={styles.title}>Indstillinger</Text><Text style={styles.panelCaption}>Vælg havens årstid 🌷</Text>
+        {(['auto','spring','summer','autumn','winter'] as Season[]).map(value=><CozyButton
+          key={value} wide secondary={value!==season} label={`${value===season?'✓ ':''}${{auto:'Automatisk',spring:'Forår',summer:'Sommer',autumn:'Efterår',winter:'Vinter'}[value]}`}
+          onPress={()=>setSettings(current=>({...current,season:value}))}/>)}
+        <Text style={styles.title}>Kabaleindstillinger 🃏</Text>
+        <Text style={styles.panelCaption}>Kortenes udseende (ændres med det samme)</Text>
+        <View style={styles.settingRow}>
+          <CozyButton label="Illustreret" compact secondary={settings.cardStyle!=='illustrated'} onPress={()=>setSettings(current=>({...current,cardStyle:'illustrated'}))}/>
+          <CozyButton label="Klassisk" compact secondary={settings.cardStyle!=='classic'} onPress={()=>setSettings(current=>({...current,cardStyle:'classic'}))}/>
+        </View>
+        <Text style={styles.panelCaption}>Dobbelttryk for automatisk flytning{settings.autoMove?'':' (kræver automatisk flytning nedenfor)'}</Text>
+        <CozyButton wide label={settings.doubleTap?'✓ Aktiveret':'Deaktiveret'} secondary={!settings.doubleTap} disabled={!settings.autoMove} onPress={()=>setSettings(current=>({...current,doubleTap:!current.doubleTap}))}/>
+        <Text style={styles.panelCaption}>Træk ét eller tre kort i næste nye spil (standard: tre)</Text>
+        <View style={styles.settingRow}>
+          <CozyButton label="Ét kort" compact secondary={settings.drawPreference!==1} onPress={()=>setSettings(current=>({...current,drawPreference:1}))}/>
+          <CozyButton label="Tre kort" compact secondary={settings.drawPreference!==3} onPress={()=>setSettings(current=>({...current,drawPreference:3}))}/>
+        </View>
+        <Text style={styles.panelCaption}>Begge trækmåder er altid tilgængelige. Valget bruges i næste nye spil. Fem sejre låser Udfordring op.</Text>
+        <Text style={styles.panelCaption}>Kortstørrelse</Text>
+        <View style={styles.settingRow}>{([{id:'small',label:'Lille'},{id:'normal',label:'Normal'},{id:'large',label:'Stor'}] as const).map(option=><CozyButton key={option.id} compact label={option.label} secondary={settings.cardSize!==option.id} onPress={()=>setSettings(current=>({...current,cardSize:option.id}))}/>)}</View>
+        <Text style={styles.panelCaption}>Kortbagside</Text>
+        <View style={styles.settingRow}>{([{id:'floral',label:'Blomster'},{id:'autumn',label:'Efterår'},{id:'winter',label:'Vinter'}] as const).map(option=>{const unlocked=cardBackUnlocked(ledger,option.id);return <Pressable key={option.id} disabled={!unlocked} onPress={()=>setSettings(current=>({...current,cardBack:option.id}))} style={[styles.backChoice,settings.cardBack===option.id&&styles.backChoiceActive,!unlocked&&{opacity:0.48}]}><CardBack width={46} height={66} back={option.id}/><Text style={styles.modeText}>{unlocked?option.label:`🔒 ${option.label}`}</Text></Pressable>;})}</View>
+        <Text style={styles.panelCaption}>Vind 2 kabaler for Efterår og 5 for Vinter · {totalSolitaireWins(ledger)} sejre</Text>
+        <Text style={styles.panelCaption}>Trækhjælp (diskret pulsering og flyvende kort)</Text>
+        <CozyButton wide label={settings.autoHints?'✓ Aktiveret':'Deaktiveret'} secondary={!settings.autoHints} onPress={()=>setSettings(current=>({...current,autoHints:!current.autoHints}))}/>
+        <Text style={styles.panelCaption}>Animationshastighed</Text>
+        <View style={styles.settingRow}>{([{id:'calm',label:'Rolig'},{id:'normal',label:'Normal'},{id:'fast',label:'Hurtig'}] as const).map(option=><CozyButton key={option.id} compact label={option.label} secondary={settings.animationSpeed!==option.id} onPress={()=>setSettings(current=>({...current,animationSpeed:option.id}))}/>)}</View>
+        <Text style={styles.panelCaption}>Automatisk flytning og automatisk tømning</Text>
+        <CozyButton wide label={settings.autoMove?'✓ Tilladt':'Slået fra'} secondary={!settings.autoMove} onPress={()=>setSettings(current=>({...current,autoMove:!current.autoMove}))}/>
+        <Text style={styles.info}>Gratis hygge – ingen reklamer og ingen køb.</Text>
+        <CozyButton label="Søg efter opdatering" wide secondary onPress={()=>{void checkForCozyUpdate(true);}}/>
+        </View>
+      </ScrollView></ImageBackground>:<ImageBackground source={gardenIllustrations[actualSeason]} resizeMode="cover" style={{flex:1}}><ScrollView style={styles.board} contentContainerStyle={styles.questList}>
+        <View style={styles.sectionHeader}><Text style={styles.title}>📜 Hyggelige opgaver ✨</Text><Text style={styles.panelCaption}>Løs opgaver i dit eget tempo, og optjen Lysglimt</Text></View>
+        <View style={styles.questTabs}>{([{id:'daily',label:'I dag 🌷'},{id:'weekly',label:'Denne uge 🍃'},{id:'milestone',label:'Milepæle 🏆'}] as const).map(tab=><Pressable key={tab.id} onPress={()=>setQuestCategory(tab.id)} style={({pressed})=>[styles.questTab,questCategory===tab.id&&styles.questTabActive,pressed&&styles.pressed]}><View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,questCategory===tab.id&&styles.activeText]}>{tab.label}</Text></Pressable>)}</View>
+        {quests(ledger,placed.length,questEvents).filter(q=>q.category===questCategory).map(q=><View key={q.id} style={styles.quest}>
+          <View style={styles.questInner}><Text style={styles.questTitle}>{q.title}</Text><Text style={styles.info}>{q.description}</Text>
+            <View style={styles.questProgress}><View style={[styles.questProgressFill,{width:`${Math.min(100,q.progress/q.target*100)}%`}]}/></View>
+            <Text style={styles.questStatus}>{q.claimed?'✓ Indløst':q.complete?'✨ Klar til belønning':`${Math.min(q.progress,q.target)}/${q.target}`} · +{q.reward} ✨</Text>
+            {q.complete&&!q.claimed&&<CozyButton label="Hent belønning" wide onPress={()=>claimQuest(q.id,q.reward)}/>}</View>
+        </View>)}
+      </ScrollView></ImageBackground>}
+    {screen==='mini'&&miniKind==='hidden'&&<View style={styles.hiddenFullscreen}>
+      <View style={styles.hiddenFullscreenScene} onLayout={event=>{
+        const {width:nextWidth,height:nextHeight}=event.nativeEvent.layout;
+        if(nextWidth>0&&nextHeight>0){hiddenViewportRef.current={width:nextWidth,height:nextHeight};setHiddenViewport(previous=>previous.width===nextWidth&&previous.height===nextHeight?previous:{width:nextWidth,height:nextHeight});}
+      }} {...hiddenPan.panHandlers}>
+        <View style={[styles.hiddenCanvas,{position:'absolute',left:(hiddenViewport.width-hiddenSceneWidth)/2,top:(hiddenViewport.height-hiddenSceneHeight)/2,width:hiddenSceneWidth,height:hiddenSceneHeight,transform:[{translateX:hiddenOffset.x},{translateY:hiddenOffset.y},{scale:hiddenZoom}]}]}>
+          <Image source={hiddenRoomIllustrations[hiddenRoom-1]} resizeMode="stretch" style={{width:'100%',height:'100%'}}/>
+          {hiddenRoomObjects(hiddenRoom).map((object,index)=>{
+            const position=hiddenObjectPosition(index,hiddenRound,hiddenRoom);
+            return <Pressable key={object.name} accessibilityRole="button" accessibilityLabel={hiddenFound.includes(index)?`${object.name} fundet`:'Undersøg detalje'} onPress={()=>findHiddenObject(index)} style={[styles.hiddenSpot,{left:`${position.x}%`,top:`${position.y}%`}] }>
+              {index>=movingObjectStart&&<HiddenProp kind={index-movingObjectStart}/>}
+              {hiddenFound.includes(index)&&<Text style={styles.hiddenCheck}>✓</Text>}
+            </Pressable>;
+          })}
+        </View>
+      </View>
+      <View style={[styles.hiddenFullscreenTop,{top:insets.top+8,left:insets.left+8,right:insets.right+8}]}>
+        <View style={styles.hiddenFullscreenHeader}><Pressable accessibilityRole="button" accessibilityLabel="Tilbage til minispil" onPress={()=>setMiniKind('memory')} style={styles.hiddenFullscreenButton}><Text style={styles.hiddenFullscreenButtonText}>← Tilbage</Text></Pressable>
+        <View style={styles.hiddenRoomPicker}>{Array.from({length:hiddenRoomCount},(_,index)=>index+1).map(room=><Pressable key={room} disabled={room>hiddenUnlockedRoom} onPress={()=>{setHiddenRoom(room);setHiddenRound(previous=>Math.max(Date.now(),previous+1));setHiddenFound([]);changeHiddenZoom(1);}} style={[styles.hiddenRoomTab,hiddenRoom===room&&styles.hiddenRoomTabActive,room>hiddenUnlockedRoom&&{opacity:0.45}]}><Text style={styles.modeText}>{room>hiddenUnlockedRoom?'🔒 ':''}{room===1?'Stue':room===2?'Drivhus':'Bageri'}</Text></Pressable>)}</View></View>
+        <View style={styles.hiddenChecklist}>{hiddenTargetIds(hiddenRound,hiddenRoom).map(id=><Text key={id} style={[styles.hiddenListItem,hiddenFound.includes(id)&&styles.hiddenListFound]}>{hiddenFound.includes(id)?'✓ ':'○ '}{hiddenRoomObjects(hiddenRoom)[id].name}</Text>)}</View>
+      </View>
+      <View style={[styles.hiddenFullscreenBottom,{bottom:insets.bottom+8,left:insets.left+8,right:insets.right+8}]}><View style={styles.hiddenZoomControls}><Pressable accessibilityRole="button" accessibilityLabel="Zoom ud" style={styles.hiddenZoomButton} onPress={()=>changeHiddenZoom(hiddenZoom-0.5)}><Text style={styles.hiddenZoomGlyph}>−</Text></Pressable><Text style={styles.hiddenFullscreenHint}>{hiddenFound.length}/5 fundet · {Math.round(hiddenZoom*100)} %{hiddenFound.length===5?' · +5 Lysglimt ✨':''}</Text><Pressable accessibilityRole="button" accessibilityLabel="Zoom ind" style={styles.hiddenZoomButton} onPress={()=>changeHiddenZoom(hiddenZoom+0.5)}><Text style={styles.hiddenZoomGlyph}>+</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Ny jagt" style={styles.hiddenFullscreenButton} onPress={()=>{if(hiddenFound.length===5&&hiddenRoom<hiddenRoomCount)setHiddenRoom(previous=>previous+1);setHiddenRound(previous=>Math.max(Date.now(),previous+1));setHiddenFound([]);changeHiddenZoom(1);}}><Text style={styles.hiddenFullscreenButtonText}>{hiddenFound.length===5&&hiddenRoom<hiddenRoomCount?'Næste rum':'Ny jagt'}</Text></Pressable></View></View>
+    </View>}
+    {dailyCelebration&&<View pointerEvents="none" style={styles.bonusOverlay}>
+      <Animated.View style={{transform:[{scale:celebrationScale}],alignItems:'center'}}><Text style={styles.bonusStar}>⭐ ✨ ⭐</Text><Text style={styles.bonusCaption}>Dagens opgaver fuldført!</Text><Text style={styles.bonusCaption}>+20 Lysglimt ✨</Text></Animated.View>
+    </View>}
+    <View ref={view=>{effectSurface.current=view;}} pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {flight&&(()=>{
+        // Three looks: a faint ghost for hints, a spinning arc with a big star burst onto the
+        // foundations, and a lifted hop with a squash and a small sparkle onto a column.
+        const p=flightProgress,ghost=flight.mode==='hint',ace=!ghost&&flight.toFoundation,lean=flight.dx>=0?12:-12;
+        const burst=p.interpolate({inputRange:[0,0.8,0.86,1],outputRange:[0,0,1,0]});
+        const sparks=ace?[[-1,-1],[1,-1],[-1,1],[1,1],[0,-1.3],[0,1.3],[-1.3,0],[1.3,0]]:[[-1,-0.6],[1,-0.6],[0,-1]];
+        return <>
+        {ghost&&<Animated.View style={[styles.hintRing,{left:flight.from.x-4,top:flight.from.y-4,width:cardWidth+8,height:cardHeight+8,
+          opacity:ringPulse.interpolate({inputRange:[0,1],outputRange:[0.45,1]}),
+          transform:[{scale:ringPulse.interpolate({inputRange:[0,1],outputRange:[1,1.07]})}]}]}/>}
+        <Animated.View style={{position:'absolute',left:flight.from.x,top:flight.from.y,width:cardWidth,height:cardHeight,
+          ...(ghost?null:styles.flyingCard),
+          opacity:ghost?p.interpolate({inputRange:[0,0.12,0.8,1],outputRange:[0,0.65,0.57,0]}):1,
+          transform:[{translateX:p.interpolate({inputRange:[0,0.8,1],outputRange:[0,flight.dx,flight.dx]})},
+            {translateY:ghost?p.interpolate({inputRange:[0,0.5,1],outputRange:[0,flight.dy*0.5-Math.min(34,Math.abs(flight.dy)*0.12+12),flight.dy]}):
+              ace?p.interpolate({inputRange:[0,0.42,0.8,0.9,1],outputRange:[0,flight.dy*0.5-80,flight.dy,flight.dy-6,flight.dy]}):
+              p.interpolate({inputRange:[0,0.4,0.8,0.9,1],outputRange:[0,flight.dy*0.4-30,flight.dy,flight.dy+6,flight.dy]})},
+            {rotate:ghost?'0deg':ace?p.interpolate({inputRange:[0,0.8,1],outputRange:['0deg','360deg','360deg']}):
+              p.interpolate({inputRange:[0,0.35,0.8,0.9,1],outputRange:['0deg',`${lean}deg`,`${-lean*0.3}deg`,'0deg','0deg']})},
+            {scale:ghost?p.interpolate({inputRange:[0,0.5,1],outputRange:[1,1.11,0.95]}):
+              ace?p.interpolate({inputRange:[0,0.42,0.8,0.9,1],outputRange:[1,1.35,0.92,1.06,1]}):
+              p.interpolate({inputRange:[0,0.35,0.8,0.9,1],outputRange:[1,1.16,0.94,1.04,1]})}]}}>
+          {flight.faceUp?<CardFace card={flight.card} width={cardWidth} height={cardHeight} cardStyle={settings.cardStyle}/>:<CardBack width={cardWidth} height={cardHeight} cardStyle={settings.cardStyle} back={settings.cardBack}/>}
+          {!ghost&&flight.run.slice(1).map((next,index)=><View key={next.id} style={{position:'absolute',top:(index+1)*27,left:0}}>
+            <CardFace card={next} width={cardWidth} height={cardHeight} cardStyle={settings.cardStyle}/>
+          </View>)}
+          {ace&&<Animated.Text style={{position:'absolute',top:-14,right:-10,fontSize:25,color:'#fff1a5',textShadowColor:'#f4d866',textShadowRadius:10,opacity:p.interpolate({inputRange:[0,0.2,0.8,1],outputRange:[0,1,0.8,0]})}}>✦</Animated.Text>}
+        </Animated.View>
+        {!ghost&&<>
+          <Animated.View style={[styles.hintRing,{left:flight.from.x+flight.dx-4,top:flight.from.y+flight.dy-4,width:cardWidth+8,height:cardHeight+8,opacity:burst,
+            transform:[{scale:p.interpolate({inputRange:[0,0.8,1],outputRange:[0.9,0.9,ace?1.4:1.18]})}]}]}/>
+          {sparks.map(([x,y])=><Animated.Text key={`${x}${y}`} style={{position:'absolute',left:flight.from.x+flight.dx+cardWidth/2-9,top:flight.from.y+flight.dy+(ace?cardHeight/2:0)-12,fontSize:ace?22:16,color:'#fff1a5',textShadowColor:'#f4d866',textShadowRadius:8,opacity:burst,
+            transform:[{translateX:p.interpolate({inputRange:[0,0.8,1],outputRange:[0,0,x*cardWidth*(ace?0.95:0.7)]})},{translateY:p.interpolate({inputRange:[0,0.8,1],outputRange:[0,0,y*cardHeight*(ace?0.75:0.45)]})},
+              {rotate:p.interpolate({inputRange:[0,0.8,1],outputRange:['0deg','0deg','90deg']})}]}}>{ace?'✦':'✧'}</Animated.Text>)}
+        </>}
+        </>;
+      })()}
+      {dragVisual&&<Animated.View style={{position:'absolute',left:dragVisual.x,top:dragVisual.y,
+        width:cardWidth,height:cardHeight,zIndex:10000,elevation:100,
+        transform:dragXY.getTranslateTransform()}}>
+        <CardFace card={dragVisual.card} width={cardWidth} height={cardHeight} cardStyle={settings.cardStyle}/>
+        {dragVisual.run.slice(1).map((next,index)=><View key={next.id} style={{position:'absolute',top:(index+1)*27,left:0}}>
+          <CardFace card={next} width={cardWidth} height={cardHeight} cardStyle={settings.cardStyle}/>
+        </View>)}
+      </Animated.View>}
+    </View>
+    {message&&screen!=='cards'&&<Pressable accessibilityRole="button" accessibilityLabel="Luk besked" onPress={()=>setMessage('')} style={[styles.notice,{top:insets.top+8},landscape&&{right:104+insets.right}]}>
+      <Text style={styles.info}>{message} · Luk ×</Text>
+    </Pressable>}
+    <View style={[styles.nav,{height:78+navBottom,paddingBottom:navBottom},landscape&&styles.landscapeNav,landscape&&{width:92+insets.right,paddingRight:insets.right}]}>{tabs.map(tab=><Pressable key={tab.id} accessibilityRole="tab" disabled={autoRunning}
+      accessibilityState={{selected:screen===tab.id,disabled:autoRunning}} onPress={()=>{stopVisualCue();setScreen(tab.id);setChosen(null);setMessage('');}}
+      style={[styles.tab,landscape&&styles.landscapeTab]}><View style={screen===tab.id?styles.activeIcon:styles.inactiveIcon}><Image source={tab.icon} resizeMode="contain" style={styles.tabIcon}/>{tab.id==='quests'&&claimable>0&&<View style={styles.tabBadge}><Text style={styles.tabBadgeText}>{claimable}</Text></View>}</View>
+      <Text style={[styles.tabText,screen===tab.id&&styles.activeLabel]}>{tab.label}</Text></Pressable>)}</View>
+  </ImageBackground>;
+}
+
+const styles=StyleSheet.create({
+  landscapeRoot:{flexDirection:'row'},
+  landscapeHud:{right:undefined,width:258,height:86},
+  landscapeGardenTools:{maxWidth:'90%',padding:5,gap:3},
+  landscapeDock:{width:'100%',paddingHorizontal:5,paddingVertical:2,justifyContent:'center'},
+  landscapeInfo:{fontSize:11,marginVertical:2},
+  landscapeActions:{flexDirection:'row',flexWrap:'nowrap',gap:5,alignItems:'center'},
+  landscapePiles:{marginTop:7},
+  landscapeBoardContent:{paddingTop:2,paddingBottom:4},
+  landscapeBoardTitle:{fontSize:19},
+  landscapeNav:{width:92,height:'100%',flexDirection:'column',paddingBottom:0,paddingHorizontal:3,borderTopWidth:0,borderLeftWidth:4,borderLeftColor:'#d5a14c'},
+  landscapeTab:{width:'100%',flex:1,paddingTop:0,gap:0},
+  landscapeMiniLauncher:{top:12,right:110},
+  chapterPicker:{position:'absolute',top:116,left:10,gap:4,zIndex:12,maxWidth:230,alignItems:'flex-start'},
+  chapterChip:{borderColor:'#f0b22e',borderWidth:2.5,borderBottomWidth:4.5,borderBottomColor:'#c27f12',backgroundColor:'#fff5d8',shadowColor:'#3b2a0c',shadowOpacity:0.3,shadowRadius:3,shadowOffset:{width:0,height:2},elevation:4,overflow:'hidden',borderRadius:14,paddingHorizontal:11,paddingVertical:8},
+  chapterChipActive:{backgroundColor:'#2c93de',borderColor:'#f7c742',borderBottomColor:'#b97a0f'},
+  chapterChipLocked:{opacity:0.72},
+  chapterChipText:{color:'#5a3e16',fontSize:12,fontWeight:'900'},
+  lockedDecoration:{opacity:0.45},
+  miniLauncher:{position:'absolute',top:118,right:16,zIndex:20,alignItems:'flex-end'},
+  miniLauncherButton:{flexDirection:'row',alignItems:'center',gap:5,backgroundColor:'#fff1cff5',borderColor:'#ddad57',borderWidth:3,borderRadius:18,padding:5,elevation:9},
+  miniLauncherText:{color:'#285563',fontSize:13,fontWeight:'900'},
+  miniLauncherList:{marginTop:5,backgroundColor:'#fff1cff9',borderColor:'#ddad57',borderWidth:3,borderRadius:16,padding:5,gap:4,elevation:10},
+  miniLauncherItem:{paddingVertical:8,paddingHorizontal:12,backgroundColor:'#ffebbe',borderRadius:12},
+  miniTabs:{flexDirection:'row',gap:6,paddingVertical:7,paddingHorizontal:6,alignItems:'center'},
+  miniTab:{borderColor:'#f0b22e',borderWidth:2.5,borderBottomWidth:4.5,borderBottomColor:'#c27f12',backgroundColor:'#fff5d8',shadowColor:'#3b2a0c',shadowOpacity:0.3,shadowRadius:3,shadowOffset:{width:0,height:2},elevation:4,overflow:'hidden',paddingHorizontal:12,paddingVertical:7,borderRadius:16,minHeight:38,justifyContent:'center'},
+  miniTabActive:{backgroundColor:'#2c93de',borderColor:'#f7c742',borderBottomColor:'#b97a0f'},
+  miniGameContent:{alignItems:'center',gap:12,padding:12},
+  glowGrid:{flexDirection:'row',flexWrap:'wrap',width:252,justifyContent:'center',gap:6},
+  glowTile:{width:56,height:56,borderRadius:13,borderWidth:2,borderColor:'#d8ac63',backgroundColor:'#f9e5b8',alignItems:'center',justifyContent:'center'},
+  glowSymbol:{fontSize:30},
+  glowForest:{width:310,maxWidth:'100%',height:340,borderRadius:18,overflow:'hidden',borderWidth:3,borderColor:'#a18451',backgroundColor:'#9fca94'},
+  glowForestSpot:{position:'absolute',width:43,height:43,alignItems:'center',justifyContent:'center'},
+  hiddenChecklist:{width:'100%',flexDirection:'row',flexWrap:'wrap',gap:5,justifyContent:'center'},
+  hiddenRoomPicker:{flexDirection:'row',justifyContent:'center',gap:6,flexWrap:'wrap'},
+  hiddenRoomTab:{paddingVertical:6,paddingHorizontal:9,backgroundColor:'#ffe8b6',borderWidth:1.5,borderColor:'#d7ab60',borderRadius:12},
+  hiddenRoomTabActive:{backgroundColor:'#bee7ce',borderColor:'#568e77'},
+  hiddenListItem:{fontSize:11,fontWeight:'800',color:'#513f31',backgroundColor:'#fff5d8',paddingHorizontal:8,paddingVertical:5,borderRadius:12},
+  hiddenListFound:{color:'#247a4b',textDecorationLine:'line-through',backgroundColor:'#d1f1d4'},
+  hiddenScene:{maxWidth:'100%',borderRadius:18,overflow:'hidden',borderWidth:3,borderColor:'#b78c55',backgroundColor:'#c9e2b8'},
+  hiddenCanvas:{width:330,height:470},
+  hiddenFullscreen:{position:'absolute',top:0,right:0,bottom:0,left:0,zIndex:50,elevation:20,backgroundColor:'#2d382b'},
+  hiddenFullscreenScene:{position:'absolute',top:0,right:0,bottom:0,left:0,overflow:'hidden'},
+  hiddenFullscreenTop:{position:'absolute',left:8,right:8,top:38,gap:7,padding:8,borderRadius:16,backgroundColor:'#fff2d4e8'},
+  hiddenFullscreenHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:5},
+  hiddenFullscreenTitle:{fontSize:17,fontWeight:'900',color:'#31505a',flexShrink:1},
+  hiddenFullscreenButton:{borderRadius:12,borderWidth:1.5,borderColor:'#ac874e',backgroundColor:'#f8e1ae',minHeight:38,paddingHorizontal:12,justifyContent:'center',alignItems:'center'},
+  hiddenFullscreenButtonText:{fontSize:12,fontWeight:'900',color:'#355965'},
+  hiddenFullscreenBottom:{position:'absolute',bottom:20,left:8,right:8,borderRadius:16,backgroundColor:'#fff2d4eb',padding:8,gap:5},
+  hiddenFullscreenHint:{color:'#385b60',fontSize:11,fontWeight:'800',textAlign:'center',flexShrink:1},
+  hiddenZoomControls:{width:'100%',flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8},
+  hiddenZoomButton:{width:42,height:38,borderRadius:12,backgroundColor:'#bfe8d0',borderColor:'#568b78',borderWidth:2,alignItems:'center',justifyContent:'center'},
+  hiddenZoomGlyph:{color:'#275c50',fontSize:25,fontWeight:'900',lineHeight:29},
+  hiddenSpot:{position:'absolute',width:38,height:38,alignItems:'center',justifyContent:'center'},
+  hiddenSymbol:{fontSize:16,textShadowColor:'#342b22a0',textShadowRadius:3},
+  hiddenSymbolFound:{opacity:0.65},
+  hiddenCheck:{position:'absolute',right:0,bottom:0,color:'#27713e',fontWeight:'900',fontSize:15,backgroundColor:'#eaffde',borderRadius:12},
+  modePicker:{gap:5,paddingVertical:2,paddingHorizontal:3},
+  modeButton:{borderColor:'#f0b22e',borderWidth:2.5,borderBottomWidth:4.5,borderBottomColor:'#c27f12',backgroundColor:'#fff5d8',shadowColor:'#3b2a0c',shadowOpacity:0.3,shadowRadius:3,shadowOffset:{width:0,height:2},elevation:4,overflow:'hidden',borderRadius:14,paddingHorizontal:10,paddingVertical:8,minWidth:113},
+  modeButtonActive:{backgroundColor:'#2c93de',borderColor:'#f7c742',borderBottomColor:'#b97a0f'},
+  modeButtonLocked:{opacity:0.58},
+  modeText:{fontWeight:'900',fontSize:12,color:'#31525b',textAlign:'center'},
+  modeSmall:{fontWeight:'700',fontSize:11,color:'#6c5b42',textAlign:'center'},
+  settingRow:{flexDirection:'row',gap:8,justifyContent:'center'},
+  backChoice:{alignItems:'center',padding:5,borderRadius:12,borderWidth:2,borderColor:'#ddbf83',backgroundColor:'#fff2d3'},
+  backChoiceActive:{borderColor:'#f0b22e',backgroundColor:'#d9efff',borderWidth:3},
+  classicBack:{backgroundColor:'#31688b',borderRadius:7,borderWidth:4,borderColor:'#fffaf0'},
+  brandIcon:{width:88,height:88,borderRadius:22,borderWidth:3,borderColor:'#f7d987'},
+  brandTitle:{fontSize:20,fontWeight:'900',color:'#285563'},
+  gloss:{position:'absolute',top:2,left:6,right:6,height:'42%',borderRadius:10,backgroundColor:'#ffffff59'},
+  pressed:{transform:[{scale:0.95},{translateY:1}]},
+  activeText:{color:'#ffffff',textShadowColor:'#15466e',textShadowRadius:2,textShadowOffset:{width:0,height:1}},
+  flyingCard:{borderRadius:7,backgroundColor:'#fff9ed',shadowColor:'#0b1d1a',shadowOpacity:0.45,shadowRadius:10,shadowOffset:{width:0,height:8},elevation:18},
+  hintRing:{position:'absolute',borderRadius:13,borderWidth:4,borderColor:'#ffde66',backgroundColor:'#fff3a028',shadowColor:'#fff7b1',shadowOpacity:0.95,shadowRadius:14,elevation:12},
+  victory:{position:'absolute',top:'27%',left:12,right:12,zIndex:30,alignItems:'center',backgroundColor:'#fff3dff0',borderWidth:4,borderColor:'#eabf5f',borderRadius:24,padding:16,shadowColor:'#ffd36c',shadowOpacity:0.7,shadowRadius:18},
+  victoryStars:{fontSize:18,fontWeight:'900',color:'#b68727',textAlign:'center',marginVertical:3},
+  victoryText:{fontSize:28,fontWeight:'900',color:'#8c6220'},victorySubtitle:{fontSize:15,fontWeight:'700',color:'#35695c'},
+  root:{flex:1,backgroundColor:'#f5ecd8'},garden:{flex:1,overflow:'hidden'},
+  hud:{position:'absolute',top:14,left:16,right:16,height:92,backgroundColor:'#fff1cfef',borderRadius:23,borderWidth:4,borderColor:'#e5af55',shadowColor:'#4a2b17',shadowOpacity:0.3,shadowRadius:8,elevation:7},hudText:{position:'absolute',top:11,left:18,right:18},
+  title:{fontSize:23,fontWeight:'900',color:'#1c5663',textShadowColor:'#fffaf0',textShadowRadius:2},gardenTools:{position:'absolute',bottom:8,alignSelf:'center',maxWidth:'96%',alignItems:'center',backgroundColor:'#fff4d9f5',padding:7,borderRadius:20,borderWidth:3,borderColor:'#e8b95f',gap:6,shadowColor:'#382b18',shadowRadius:8,shadowOpacity:0.28,elevation:6},decorButton:{minWidth:82,alignItems:'center',padding:4,backgroundColor:'#ffe6b0',borderRadius:13,borderWidth:2,borderColor:'#d9af64'},
+  placedPicker:{alignItems:'center',gap:2},placedPickerLabel:{fontSize:12,fontWeight:'800',color:'#285563'},placedChip:{minHeight:34,paddingHorizontal:10,justifyContent:'center',borderRadius:12,backgroundColor:'#fff6dd',borderWidth:2,borderColor:'#cfa15e'},placedChipActive:{backgroundColor:'#bfe9ad',borderColor:'#38885d'},placedChipText:{fontSize:12,fontWeight:'800',color:'#35524d'},
+  boardTitle:{fontSize:23,fontWeight:'800',textAlign:'center',color:'#fbeccf',textShadowColor:'#172a18',textShadowRadius:5,textShadowOffset:{width:0,height:2}},
+  boardMeta:{color:'#fff1d5',textAlign:'center',fontWeight:'800',marginTop:5,alignSelf:'center',backgroundColor:'#183b34d8',borderWidth:1.5,borderColor:'#e4c586',borderRadius:12,paddingHorizontal:10,paddingVertical:2,overflow:'hidden'},boardInfo:{marginVertical:3,textAlign:'center',color:'#f8e8c5',fontWeight:'700',fontSize:12},
+  feedbackMessage:{paddingHorizontal:9,borderRadius:9},
+  invalidMessage:{backgroundColor:'#704533b8',borderWidth:1,borderColor:'#dbb385'},
+  illustratedPanel:{backgroundColor:'#fff1cfef',borderRadius:24,borderWidth:4,borderColor:'#dfad55',shadowColor:'#49351f',shadowRadius:15,shadowOpacity:0.32,elevation:7,padding:5},settingsPanel:{alignItems:'center',width:'100%',maxWidth:380,padding:18,gap:10},sectionHeader:{alignItems:'center',width:'100%',maxWidth:420,padding:14,borderRadius:20,backgroundColor:'#fff1cfef',borderWidth:3,borderColor:'#dfad55'},panelCaption:{color:'#285563',fontSize:14,fontWeight:'800',textAlign:'center'},
+  nav:{height:96,flexDirection:'row',backgroundColor:'#fff1d6',alignItems:'center',paddingHorizontal:6,paddingBottom:18,borderTopWidth:4,borderTopColor:'#d5a14c',shadowColor:'#49341f',shadowOpacity:0.22,shadowRadius:5,elevation:9},
+  tab:{flex:1,justifyContent:'center',alignItems:'center',gap:1,paddingTop:3},selected:{backgroundColor:'#fce3a6'},
+  activeIcon:{transform:[{scale:1.1}]},inactiveIcon:{opacity:0.86},tabIcon:{width:38,height:40},activeLabel:{color:'#123f71',fontWeight:'900'},
+  tabText:{fontSize:11,color:'#604d30',fontWeight:'700'},
+  tabBadge:{position:'absolute',top:-2,right:-8,minWidth:18,height:18,borderRadius:9,paddingHorizontal:4,alignItems:'center',justifyContent:'center',backgroundColor:'#c6384b',borderWidth:1.5,borderColor:'#fff6dd'},
+  tabBadgeText:{color:'#fff',fontSize:10,fontWeight:'900'},
+  board:{flex:1},boardContent:{paddingHorizontal:6,paddingTop:12,paddingBottom:10},piles:{flexDirection:'row',justifyContent:'space-between',marginTop:15},
+  bottomControls:{width:'100%',alignItems:'center'},
+  wideBottomControls:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:6},
+  bottomPiles:{flexDirection:'row',width:'100%',justifyContent:'space-around',alignItems:'center',gap:4},
+  wideBottomPiles:{width:'55%'},
+  solitaireDock:{paddingHorizontal:5,paddingTop:6,paddingBottom:4,alignItems:'center',backgroundColor:'#183b34e8',borderTopWidth:3,borderTopColor:'#f0b22e',borderTopLeftRadius:20,borderTopRightRadius:20},
+  compactActions:{flexDirection:'row',width:'100%',justifyContent:'space-evenly',alignItems:'center',gap:4,marginTop:4},
+  wideCompactActions:{width:'44%',marginTop:0},
+  iconAction:{flex:1,maxWidth:92,minHeight:48,alignItems:'center',justifyContent:'center',borderColor:'#f0b22e',borderWidth:2.5,borderBottomWidth:4.5,borderBottomColor:'#c27f12',backgroundColor:'#fff5d8',shadowColor:'#3b2a0c',shadowOpacity:0.3,shadowRadius:3,shadowOffset:{width:0,height:2},elevation:4,overflow:'hidden',borderRadius:16,paddingVertical:2},
+  iconActionDisabled:{opacity:0.38},
+  iconActionGlyph:{fontSize:23,lineHeight:25,color:'#1f75c2',fontWeight:'900',textShadowColor:'#ffffff',textShadowRadius:2,textShadowOffset:{width:0,height:1}},
+  iconActionLabel:{fontSize:11,color:'#5a3e16',fontWeight:'900'},
+  drawZone:{backgroundColor:'#71532ca3',borderWidth:1.5,borderColor:'#f0ce89',borderRadius:13,padding:3,shadowColor:'#e7bb70',shadowOpacity:0.25,shadowRadius:4},
+  foundationZone:{backgroundColor:'#20554eaf',borderWidth:1.5,borderColor:'#a6dbbf',borderRadius:13,padding:3,shadowColor:'#9dd6bb',shadowOpacity:0.25,shadowRadius:4,alignSelf:'center'},
+  zoneLabels:{flexDirection:'row',gap:5,justifyContent:'space-around'},
+  zoneCards:{flexDirection:'row',gap:5,justifyContent:'center'},
+  zoneLabel:{fontSize:11,fontWeight:'900',color:'#fff3c9',textAlign:'center',letterSpacing:0.5,marginBottom:1,textShadowColor:'#132c25',textShadowRadius:4},
+  columnCount:{position:'absolute',top:3,right:3,minWidth:24,height:24,paddingHorizontal:4,borderRadius:12,alignItems:'center',justifyContent:'center',backgroundColor:'#174f5b',borderWidth:2,borderColor:'#ffe3a3',elevation:4},
+  collapsedCount:{position:'absolute',top:2,right:2,minWidth:24,height:22,paddingHorizontal:4,borderRadius:11,alignItems:'center',justifyContent:'center',backgroundColor:'#8a5a1c',borderWidth:1.5,borderColor:'#ffe3a3',elevation:4},
+  chosenCard:{borderWidth:3,borderColor:'#ffde66',borderRadius:8,backgroundColor:'#ffde6630',shadowColor:'#ffe680',shadowOpacity:0.9,shadowRadius:10,elevation:8},
+  columnCountText:{color:'#fff8db',fontSize:12,fontWeight:'900'},
+  slot:{borderRadius:8,alignItems:'center',justifyContent:'center'},emptySlot:{borderRadius:9,backgroundColor:'#194b47a8',borderWidth:2,borderColor:'#d7b775',shadowColor:'#091b1e',shadowOpacity:0.2,shadowRadius:3},emptyMark:{position:'absolute',fontSize:20,color:'#fff5d4',fontWeight:'900'},
+  rank:{position:'absolute',top:5,left:4,fontWeight:'800',fontSize:12},info:{marginVertical:15,textAlign:'center',color:'#65573d'},
+  actions:{flexDirection:'row',gap:7,justifyContent:'center',flexWrap:'wrap'},button:{padding:12,minHeight:44,backgroundColor:'#e9d6aa',borderRadius:9},
+  questList:{alignItems:'center',padding:18,gap:14},quest:{width:'100%',maxWidth:420,minHeight:154,alignItems:'center',backgroundColor:'#fff3d6f5',borderRadius:21,borderWidth:4,borderColor:'#e0ab52',shadowColor:'#49351f',shadowRadius:9,shadowOpacity:0.28,elevation:5},questInner:{width:'100%',alignItems:'center',padding:17},
+  questTitle:{fontSize:20,fontWeight:'900',color:'#205667'},
+  questTabs:{flexDirection:'row',gap:5,justifyContent:'center',flexWrap:'wrap'},
+  questTab:{borderColor:'#f0b22e',borderWidth:2.5,borderBottomWidth:4.5,borderBottomColor:'#c27f12',backgroundColor:'#fff5d8',shadowColor:'#3b2a0c',shadowOpacity:0.3,shadowRadius:3,shadowOffset:{width:0,height:2},elevation:4,overflow:'hidden',borderRadius:16,padding:10},
+  questTabActive:{backgroundColor:'#2c93de',borderColor:'#f7c742',borderBottomColor:'#b97a0f'},
+  questProgress:{height:14,width:'100%',maxWidth:320,backgroundColor:'#dcc9a1',borderRadius:9,borderWidth:2,borderColor:'#b99559',overflow:'hidden'},
+  questProgressFill:{height:'100%',backgroundColor:'#7bbd80',borderRadius:8},
+  questStatus:{color:'#5e5639',fontWeight:'800',marginTop:9,textAlign:'center'},
+  bonusOverlay:{position:'absolute',top:'28%',left:18,right:18,alignItems:'center',justifyContent:'center',backgroundColor:'#fff0c6f5',borderRadius:24,borderWidth:4,borderColor:'#f3c95b',padding:20,zIndex:200,elevation:30},
+  bonusStar:{fontSize:35,textAlign:'center'},
+  bonusCaption:{fontSize:20,fontWeight:'900',color:'#806025',textAlign:'center'},
+  notice:{position:'absolute',left:12,right:12,zIndex:60,elevation:25,minHeight:48,borderRadius:12,backgroundColor:'#fff7e5',borderWidth:1,borderColor:'#c8a16b',paddingHorizontal:10},
+});

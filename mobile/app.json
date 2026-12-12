@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "Cozy Solitaire",
+    "slug": "cozy-solitaire",
+    "version": "3.0.1",
+    "icon": "./assets/icon.png",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {"package": "eu.cozy.solitaire", "versionCode": 30001, "predictiveBackGestureEnabled": false}
+  }
+}
