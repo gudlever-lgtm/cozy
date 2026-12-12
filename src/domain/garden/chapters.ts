@@ -1,7 +1,7 @@
 import type {Ledger} from '../rewards/ledger.ts';
 
 export const gardenChapters=[
-  {id:0,title:'Hjemmehaven',requiredWins:0},
+  {id:0,title:'Din have',requiredWins:0},
   {id:1,title:'Blomsterengen',requiredWins:5},
   {id:2,title:'Vinterlysningen',requiredWins:15},
 ] as const;
