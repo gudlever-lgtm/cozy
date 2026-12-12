@@ -475,6 +475,7 @@ export default function App() {
     const drawCount=index===2?settings.drawPreference:mode.drawCount;
     // The daily deal is always solvable and the same all day; other deals follow the setting.
     const seed=daily?winnableSeed(dailySeedBase(),drawCount,mode.maxPasses):settings.winnable?winnableSeed(Date.now(),drawCount,mode.maxPasses):Date.now();
+    seconds.current=0; // a restarted daily deal keeps its seed, so the seed effect would not reset the clock
     setGame(newGame(seed,drawCount,mode.maxPasses));setChosen(null);setMessage('');
   }
   function confirmNewGame(start:()=>void){

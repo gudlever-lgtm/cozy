@@ -48,3 +48,10 @@ test('a game is stuck only when no card on the table or in the stock can be play
   }
   assert.equal(isStuck(state),true);assert.equal(isWon(state),false);
 });
+
+test('replaying a won deal after another game counts as a new attempt',()=>{
+  let s=gameWon(emptyStats(),20261212001,90,60);
+  s=gameStarted(s,5);
+  s=gameWon(gameStarted(s,20261212001),20261212001,80,50);
+  assert.deepEqual([s.played,s.won,s.streak,s.dailyWins.length],[3,2,1,1]);
+});

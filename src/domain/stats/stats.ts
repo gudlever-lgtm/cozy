@@ -19,7 +19,8 @@ export function dailyKey(seed:number):string|null{
 export function gameStarted(stats:Stats,seed:number):Stats{
   if(stats.countedSeed===seed)return stats;
   const lostPrevious=stats.countedSeed!==null&&stats.countedSeed!==stats.wonSeed;
-  return {...stats,played:stats.played+1,countedSeed:seed,streak:lostPrevious?0:stats.streak};
+  // Coming back to an already won deal (a daily replay) is a new attempt, so its win may count again.
+  return {...stats,played:stats.played+1,countedSeed:seed,streak:lostPrevious?0:stats.streak,wonSeed:stats.wonSeed===seed?null:stats.wonSeed};
 }
 export function gameWon(stats:Stats,seed:number,moves:number,seconds:number):Stats{
   if(stats.wonSeed===seed)return stats;
