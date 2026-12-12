@@ -68,8 +68,11 @@ export function DraggableCard({card,width,height,cardStyle='illustrated',back='f
       },500);
     },
     onPanResponderMove:(_,g)=>{
-      if(Math.abs(g.dx)>5||Math.abs(g.dy)>5)clearLongHold();
-      if(enabled&&callbacks.current.onDrop){
+      // A finger always jitters a pixel or two; only a real move starts a drag,
+      // otherwise taps (and so double taps) were swallowed as tiny drops.
+      const moved=Math.abs(g.dx)>8||Math.abs(g.dy)>8;
+      if(moved)clearLongHold();
+      if(enabled&&callbacks.current.onDrop&&(moved||dragging.current)){
       if(longHeld.current)return;
       if(!dragging.current){dragging.current=true;callbacks.current.onDragChange?.(true);}
       callbacks.current.onDragMove?.(g.dx,g.dy);
@@ -82,7 +85,7 @@ export function DraggableCard({card,width,height,cardStyle='illustrated',back='f
       const wasDragging=dragging.current;
       if(wasDragging){dragging.current=false;callbacks.current.onDragChange?.(false);}
       if(longHeld.current){longHeld.current=false;return;}
-      if(!wasDragging&&Math.abs(g.dx)<9&&Math.abs(g.dy)<9){
+      if(!wasDragging){
         const now=Date.now();
         if(now-lastTap.current<380&&callbacks.current.onDoubleTap){
           if(tapTimer.current)clearTimeout(tapTimer.current);
