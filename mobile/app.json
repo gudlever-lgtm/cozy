@@ -9,6 +9,23 @@
     "ios": {
       "supportsTablet": true
     },
-    "android": {"package": "eu.cozy.solitaire", "versionCode": 30001, "predictiveBackGestureEnabled": false}
+    "android": {
+      "package": "eu.cozy.solitaire",
+      "versionCode": 30001,
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "VIBRATE"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ]
+    ]
   }
 }

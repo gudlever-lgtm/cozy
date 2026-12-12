@@ -114,12 +114,97 @@ export function undo(state: State): State {
   return {...state, ...previous, history: state.history.slice(0, -1)};
 }
 
+/** A tableau move is only worth making if it turns a card or frees a column;
+ * anything else can be undone by the next one and loops forever. */
+function usefulTableauMove(state: State, m: Move): boolean {
+  return m.kind === 'tableau' && m.to === 'tableau' &&
+    (m.at > 0 ? !state.tableau[m.from][m.at - 1].up : state.tableau[m.index].length > 0);
+}
+
+/** True when nothing on the table helps and no card left in the stock can be played.
+ * ponytail: ignores partial-run shuffles that occasionally unblock a game, so the UI says "no obvious moves". */
+export function isStuck(state: State): boolean {
+  if (isWon(state)) return false;
+  if (legalMoves(state).some(m => m.kind === 'waste' || usefulTableauMove(state, m) ||
+      (m.kind === 'tableau' && m.to === 'foundation'))) return false;
+  const fits = (card: Card) => state.foundations.some(pile => canFoundation(card, pile, state.foundations)) ||
+    state.tableau.some(pile => canTableau(card, pile));
+  let stock = [...state.stock], waste = [...state.waste], recycled = false;
+  for (;;) {
+    if (stock.length) {
+      waste.push(...stock.splice(-state.drawCount).reverse());
+      if (fits(waste.at(-1)!)) return false;
+    } else if (waste.length && !recycled && (state.maxPasses === null || state.passes < state.maxPasses)) {
+      // Nothing leaves the stock, so one full pass after a turn shows every reachable card.
+      stock = waste.reverse(); waste = []; recycled = true;
+    } else return true;
+  }
+}
+
+/** Plays one deal with a simple greedy strategy. Returns its moves if it wins, else null.
+ * A win proves the deal is solvable; a loss proves nothing. */
+export function greedySolve(seed: number, drawCount: 1 | 3 = 1, maxPasses: number | null = null): Move[] | null {
+  const s = newGame(seed, drawCount, maxPasses); // private copy, mutated in place for speed
+  const played: Move[] = [];
+  let progress = true;
+  for (let step = 0; step < 3000; step++) {
+    if (s.foundations.every(pile => pile.length === 13)) return played;
+    let move: Move | null = null;
+    const waste = s.waste.at(-1);
+    for (let from = 0; from < 7 && !move; from++) {
+      const top = s.tableau[from].at(-1); if (!top) continue;
+      const index = s.foundations.findIndex(pile => canFoundation(top, pile, s.foundations));
+      if (index >= 0) move = {kind: 'tableau', from, at: s.tableau[from].length - 1, to: 'foundation', index};
+    }
+    if (!move && waste) {
+      const index = s.foundations.findIndex(pile => canFoundation(waste, pile, s.foundations));
+      if (index >= 0) move = {kind: 'waste', to: 'foundation', index};
+    }
+    for (let from = 0; from < 7 && !move; from++) {
+      const at = s.tableau[from].findIndex(card => card.up); if (at < 0) continue;
+      const card = s.tableau[from][at];
+      if (at === 0 && card.rank === 13) continue; // a king on the bottom gains nothing by moving
+      const index = s.tableau.findIndex((pile, i) => i !== from && canTableau(card, pile));
+      if (index >= 0) move = {kind: 'tableau', from, at, to: 'tableau', index};
+    }
+    if (!move && waste) {
+      const index = s.tableau.findIndex(pile => canTableau(waste, pile));
+      if (index >= 0) move = {kind: 'waste', to: 'tableau', index};
+    }
+    if (move) progress = true;
+    else if (s.stock.length) move = {kind: 'draw'};
+    else if (s.waste.length && progress && (maxPasses === null || s.passes < maxPasses)) { move = {kind: 'recycle'}; progress = false; }
+    else return null;
+    played.push(move);
+    if (move.kind === 'draw') {
+      for (let i = 0; i < drawCount && s.stock.length; i++) { const card = s.stock.pop()!; card.up = true; s.waste.push(card); }
+    } else if (move.kind === 'recycle') {
+      s.stock = s.waste.reverse(); s.stock.forEach(card => { card.up = false; }); s.waste = []; s.passes++;
+    } else if (move.kind === 'waste') {
+      s[move.to === 'tableau' ? 'tableau' : 'foundations'][move.index].push(s.waste.pop()!);
+    } else if (move.kind === 'tableau') {
+      s[move.to === 'tableau' ? 'tableau' : 'foundations'][move.index].push(...s.tableau[move.from].splice(move.at));
+      reveal(s.tableau[move.from]);
+    }
+  }
+  return null;
+}
+
+/** First seed at or after `start` that the greedy player wins, so the deal is known to be solvable. */
+export function winnableSeed(start: number, drawCount: 1 | 3 = 1, maxPasses: number | null = null, tries = 400): number {
+  for (let i = 0; i < tries; i++) if (greedySolve(start + i, drawCount, maxPasses)) return start + i;
+  return start;
+}
+
+/** Ten points per card on the foundations, five per turned tableau card. */
+export function score(state: State): number {
+  const hidden = state.tableau.reduce((sum, pile) => sum + pile.filter(card => !card.up).length, 0);
+  return state.foundations.reduce((sum, pile) => sum + pile.length, 0) * 10 + (21 - hidden) * 5;
+}
+
 export function hint(state: State): {move: Move | null; reason: string} {
   const moves = legalMoves(state);
-  // A tableau move is only worth suggesting if it turns a card or frees a column;
-  // anything else can be undone by the next hint and loops forever.
-  const useful = (m: Move) => m.kind === 'tableau' && m.to === 'tableau' &&
-    (m.at > 0 ? !state.tableau[m.from][m.at - 1].up : state.tableau[m.index].length > 0);
+  const useful = (m: Move) => usefulTableauMove(state, m);
   const move = moves.find(m => (m.kind === 'tableau' || m.kind === 'waste') && m.to === 'foundation')
     ?? moves.find(useful) ?? moves.find(m => m.kind === 'waste')
     ?? moves.find(m => m.kind === 'draw' || m.kind === 'recycle') ?? moves[0] ?? null;

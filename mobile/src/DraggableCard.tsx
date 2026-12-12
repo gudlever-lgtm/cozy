@@ -7,10 +7,18 @@ const ranks:Record<number,string>={1:'A',11:'J',12:'Q',13:'K'};
 const suit:Record<string,string>={C:'♣',D:'♦',H:'♥',S:'♠'};
 const premiumBack=require('../assets/illustrations/card-back-premium.webp');
 const premiumFace=require('../assets/illustrations/card-face-premium.webp');
+import BackBotanical from '../../assets/v3/cards/back-botanical.svg';
+import BackWoodland from '../../assets/v3/cards/back-woodland.svg';
+import BackStars from '../../assets/v3/cards/back-stars.svg';
 const backs={floral:premiumBack,autumn:require('../assets/illustrations/garden-autumn.webp'),winter:require('../assets/illustrations/garden-winter.webp')};
+const vectorBacks={botanical:BackBotanical,woodland:BackWoodland,stars:BackStars};
 export function CardBack({width,height,cardStyle='illustrated',back='floral'}:{width:number;height:number;cardStyle?:CardStyle;back?:CardBackStyle}){
+  if(cardStyle!=='classic'&&back in vectorBacks){
+    const Art=vectorBacks[back as keyof typeof vectorBacks];
+    return <View style={{width,height,borderRadius:7,overflow:'hidden'}}><Art width={width} height={height} preserveAspectRatio="none"/></View>;
+  }
   return cardStyle==='classic'?<View style={[styles.classicBack,{width,height}]}/>:
-    <View style={[styles.backFrame,{width,height}]}><Image source={backs[back]} resizeMode={back==='floral'?'stretch':'cover'} style={{width:'100%',height:'100%'}}/></View>;
+    <View style={[styles.backFrame,{width,height}]}><Image source={backs[back as keyof typeof backs]} resizeMode={back==='floral'?'stretch':'cover'} style={{width:'100%',height:'100%'}}/></View>;
 }
 
 export function CardFace({card,width,height,cardStyle='illustrated'}:{card:Card;width:number;height:number;cardStyle?:CardStyle}){
