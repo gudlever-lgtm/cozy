@@ -19,7 +19,7 @@ const lift={shadowColor:color.shadow,shadowOpacity:0.28,shadowRadius:4,shadowOff
 
 // Shared shapes: panel (a page of the book), chip (tabs, mode and chapter buttons) and its selected state.
 export const shape={
-  panel:{backgroundColor:color.parchment,borderRadius:18,borderWidth:2,borderColor:color.rim,...lift,shadowOpacity:0.35,shadowRadius:10,elevation:6},
+  panel:{backgroundColor:color.parchment,borderRadius:18,borderWidth:2,borderColor:color.rim,overflow:'hidden' as const,...lift,shadowOpacity:0.35,shadowRadius:10,elevation:6},
   chip:{backgroundColor:color.parchment,borderRadius:12,borderWidth:2,borderColor:color.rim,borderBottomWidth:4,borderBottomColor:color.parchmentEdge,...lift,overflow:'hidden' as const},
   chipActive:{backgroundColor:color.moss,borderColor:color.mossDark,borderBottomColor:color.mossShadow},
   chipText:{color:color.ink,fontFamily:font.bold,fontSize:12},
