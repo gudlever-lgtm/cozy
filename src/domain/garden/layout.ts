@@ -1,8 +1,8 @@
-export type DecorationKind = 0|1|2|3|4|5|6|7|8|9;
-export type DecorationPlacement = {id:string; kind:DecorationKind; x:number; y:number; chapter?:0|1|2};
+export type DecorationKind = 0|1|2|3|4|5|6|7|8|9|10|11;
+export type DecorationPlacement = {id:string; kind:DecorationKind; x:number; y:number; chapter?:0|1|2|3|4};
 export const MAX_DECORATIONS = 64;
 const valid = (p:DecorationPlacement) => typeof p.id==='string' && p.id.length>0 &&
-  Number.isInteger(p.kind) && p.kind>=0 && p.kind<=9 && (p.chapter===undefined||[0,1,2].includes(p.chapter)) && Number.isFinite(p.x) && Number.isFinite(p.y) &&
+  Number.isInteger(p.kind) && p.kind>=0 && p.kind<=11 && (p.chapter===undefined||[0,1,2,3,4].includes(p.chapter)) && Number.isFinite(p.x) && Number.isFinite(p.y) &&
   p.x>=0 && p.x<=1 && p.y>=0 && p.y<=1;
 
 export function decodeGarden(serialized:string):DecorationPlacement[] {

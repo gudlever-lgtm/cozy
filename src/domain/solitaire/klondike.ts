@@ -142,15 +142,24 @@ export function isStuck(state: State): boolean {
 }
 
 /** Plays one deal with a simple greedy strategy. Returns its moves if it wins, else null.
- * A win proves the deal is solvable; a loss proves nothing. */
-export function greedySolve(seed: number, drawCount: 1 | 3 = 1, maxPasses: number | null = null): Move[] | null {
+ * A win proves the deal is solvable; a loss proves nothing. With `random`, columns are tried in a
+ * shuffled order and waste/tableau moves swap priority now and then, so repeated tries explore other lines. */
+export function greedySolve(seed: number, drawCount: 1 | 3 = 1, maxPasses: number | null = null, random?: () => number): Move[] | null {
   const s = newGame(seed, drawCount, maxPasses); // private copy, mutated in place for speed
   const played: Move[] = [];
+  const cols = [0, 1, 2, 3, 4, 5, 6];
   let progress = true;
   for (let step = 0; step < 3000; step++) {
     if (s.foundations.every(pile => pile.length === 13)) return played;
     let move: Move | null = null;
     const waste = s.waste.at(-1);
+    if (random) for (let i = 6; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [cols[i], cols[j]] = [cols[j], cols[i]]; }
+    const wasteFirst = random ? random() < 0.3 : false;
+    const wasteToTableau = () => {
+      if (move || !waste) return;
+      const index = cols.find(i => canTableau(waste, s.tableau[i])) ?? -1;
+      if (index >= 0) move = {kind: 'waste', to: 'tableau', index};
+    };
     for (let from = 0; from < 7 && !move; from++) {
       const top = s.tableau[from].at(-1); if (!top) continue;
       const index = s.foundations.findIndex(pile => canFoundation(top, pile, s.foundations));
@@ -160,17 +169,16 @@ export function greedySolve(seed: number, drawCount: 1 | 3 = 1, maxPasses: numbe
       const index = s.foundations.findIndex(pile => canFoundation(waste, pile, s.foundations));
       if (index >= 0) move = {kind: 'waste', to: 'foundation', index};
     }
-    for (let from = 0; from < 7 && !move; from++) {
+    if (wasteFirst) wasteToTableau();
+    for (const from of cols) {
+      if (move) break;
       const at = s.tableau[from].findIndex(card => card.up); if (at < 0) continue;
       const card = s.tableau[from][at];
       if (at === 0 && card.rank === 13) continue; // a king on the bottom gains nothing by moving
-      const index = s.tableau.findIndex((pile, i) => i !== from && canTableau(card, pile));
+      const index = cols.find(i => i !== from && canTableau(card, s.tableau[i])) ?? -1;
       if (index >= 0) move = {kind: 'tableau', from, at, to: 'tableau', index};
     }
-    if (!move && waste) {
-      const index = s.tableau.findIndex(pile => canTableau(waste, pile));
-      if (index >= 0) move = {kind: 'waste', to: 'tableau', index};
-    }
+    wasteToTableau();
     if (move) progress = true;
     else if (s.stock.length) move = {kind: 'draw'};
     else if (s.waste.length && progress && (maxPasses === null || s.passes < maxPasses)) { move = {kind: 'recycle'}; progress = false; }
@@ -196,10 +204,31 @@ export function winnableSeed(start: number, drawCount: 1 | 3 = 1, maxPasses: num
   return start;
 }
 
-/** Ten points per card on the foundations, five per turned tableau card. */
-export function score(state: State): number {
+export type Difficulty = 'easy' | 'normal' | 'hard';
+/** True when the plain greedy player wins: the deal needs no planning. */
+export const dealIsEasy = (seed: number, drawCount: 1 | 3 = 1, maxPasses: number | null = null) =>
+  greedySolve(seed, drawCount, maxPasses) !== null;
+/** Randomized greedy tries; a win proves the deal solvable even when the plain greedy player loses.
+ * ponytail: 40 shuffled playouts, a real solver (DFS with memo) finds more hard deals if the pool feels thin. */
+function provenSolvable(seed: number, drawCount: 1 | 3, maxPasses: number | null, attempts = 40): boolean {
+  const random = rng(seed);
+  for (let i = 0; i < attempts; i++) if (greedySolve(seed, drawCount, maxPasses, random)) return true;
+  return false;
+}
+/** easy: the plain greedy player wins. normal: any proven solvable deal. hard: proven solvable, but the greedy player loses. */
+export function dealSeed(start: number, difficulty: Difficulty, drawCount: 1 | 3 = 1, maxPasses: number | null = null, tries = 400): number {
+  if (difficulty === 'easy') return winnableSeed(start, drawCount, maxPasses, tries);
+  for (let i = 0; i < tries; i++) {
+    const seed = start + i, easy = dealIsEasy(seed, drawCount, maxPasses);
+    if (easy ? difficulty === 'normal' : provenSolvable(seed, drawCount, maxPasses)) return seed;
+  }
+  return start;
+}
+
+/** Ten points per card on the foundations, five per turned tableau card, minus 10 per undo and 15 per hint asked for. */
+export function score(state: State, undos = 0, hints = 0): number {
   const hidden = state.tableau.reduce((sum, pile) => sum + pile.filter(card => !card.up).length, 0);
-  return state.foundations.reduce((sum, pile) => sum + pile.length, 0) * 10 + (21 - hidden) * 5;
+  return Math.max(0, state.foundations.reduce((sum, pile) => sum + pile.length, 0) * 10 + (21 - hidden) * 5 - undos * 10 - hints * 15);
 }
 
 export function hint(state: State): {move: Move | null; reason: string} {
