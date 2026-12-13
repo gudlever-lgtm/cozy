@@ -18,7 +18,7 @@ export function CardBack({width,height,cardStyle='illustrated',back='floral'}:{w
     return <View style={{width,height,borderRadius:7,overflow:'hidden'}}><Art width={width} height={height} preserveAspectRatio="none"/></View>;
   }
   return cardStyle==='classic'?<View style={[styles.classicBack,{width,height}]}/>:
-    <View style={[styles.backFrame,{width,height}]}><Image source={backs[back as keyof typeof backs]} resizeMode={back==='floral'?'stretch':'cover'} style={{width:'100%',height:'100%'}}/></View>;
+    <View style={[styles.backFrame,{width,height}]}><Image fadeDuration={0} source={backs[back as keyof typeof backs]} resizeMode={back==='floral'?'stretch':'cover'} style={{width:'100%',height:'100%'}}/></View>;
 }
 
 export function CardFace({card,width,height,cardStyle='illustrated'}:{card:Card;width:number;height:number;cardStyle?:CardStyle}){
@@ -27,7 +27,7 @@ export function CardFace({card,width,height,cardStyle='illustrated'}:{card:Card;
   const cornerSize=Math.min(13,Math.max(10,width*0.19));
   const centerSize=Math.min(23,Math.max(15,width*0.34));
   return <View style={[styles.face,{width,height},cardStyle==='classic'&&styles.classicFace]}>
-    {cardStyle==='illustrated'&&<Image source={premiumFace} resizeMode="stretch" style={{width,height}}/>}
+    {cardStyle==='illustrated'&&<Image fadeDuration={0} source={premiumFace} resizeMode="stretch" style={{width,height}}/>}
     <Text style={[styles.corner,{color,fontSize:cornerSize,lineHeight:cornerSize+2}]}>{ranks[card.rank]??card.rank}{suit[card.suit]}</Text>
     <Text style={[styles.centerSuit,{color,fontSize:centerSize,lineHeight:centerSize+3}]}>{suit[card.suit]}</Text>
     <Text style={[styles.bottomCorner,{color,fontSize:cornerSize,lineHeight:cornerSize+2}]}>{ranks[card.rank]??card.rank}</Text>
