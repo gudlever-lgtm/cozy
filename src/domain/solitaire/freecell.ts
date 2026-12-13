@@ -1,17 +1,15 @@
-/** Pure, deterministic FreeCell rules. No UI, clock or storage dependencies. */
-import type {Card, Suit} from './klondike.ts';
+/** Pure, deterministic FreeCell rules. No UI, clock, storage or reward dependencies. */
+import type {Card, Suit} from './klondike';
 
-export type FreeCellSnapshot = { columns: Card[][]; cells: (Card | null)[]; foundations: Card[][]; moves: number };
-export type FreeCellState = FreeCellSnapshot & { seed: number; history: FreeCellSnapshot[] };
-export type FreeCellFrom = { kind: 'column' | 'cell'; index: number; at?: number };
-export type FreeCellTo = { kind: 'column' | 'cell' | 'foundation'; index: number };
-export type FreeCellMove = { from: FreeCellFrom; to: FreeCellTo };
+export type Spot = {kind: 'cell' | 'foundation' | 'column'; index: number};
+export type FreeCellMove = {from: Spot; to: Spot; count: number};
+export type FreeCellPosition = {cells: (Card | null)[]; foundations: Card[][]; tableau: Card[][]; moves: number};
+export type FreeCellState = FreeCellPosition & {seed: number; history: FreeCellPosition[]};
 
 const suits: Suit[] = ['C', 'D', 'H', 'S'];
 const MAX_UNDO = 100;
+const copy = <T>(data: T): T => JSON.parse(JSON.stringify(data));
 const red = (card: Card) => card.suit === 'H' || card.suit === 'D';
-const stacks = (lower: Card, upper: Card) => lower.rank === upper.rank + 1 && red(lower) !== red(upper);
-// Same generator as klondike.ts so a seed means the same shuffle quality everywhere.
 const rng = (initial: number) => {
   let value = initial >>> 0;
   return () => { value = (value + 0x6D2B79F5) >>> 0; let t = value;
@@ -19,141 +17,161 @@ const rng = (initial: number) => {
     return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 };
 
+/** All 52 cards face up in eight columns: four of seven and four of six. */
 export function newFreeCell(seed: number): FreeCellState {
   if (!Number.isSafeInteger(seed)) throw Error('Invalid seed');
-  const deck: Card[] = suits.flatMap(suit => Array.from({length: 13}, (_, i) => ({id: `${suit}${i + 1}`, suit, rank: i + 1, up: true})));
+  const deck = suits.flatMap(suit => Array.from({length: 13}, (_, i) => ({id: `${suit}${i + 1}`, suit, rank: i + 1, up: true})));
   const random = rng(seed);
   for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
-  const columns: Card[][] = Array.from({length: 8}, () => []);
-  deck.forEach((card, i) => columns[i % 8].push(card));
-  return {seed, columns, cells: [null, null, null, null], foundations: [[], [], [], []], moves: 0, history: []};
+  const tableau: Card[][] = Array.from({length: 8}, () => []);
+  deck.forEach((card, i) => tableau[i % 8].push(card));
+  return {seed, cells: [null, null, null, null], foundations: [[], [], [], []], tableau, moves: 0, history: []};
 }
 
-/** The cards a source refers to, or null if it is empty or not a movable run. */
-export function freeCellRun(state: FreeCellSnapshot, from: FreeCellFrom): Card[] | null {
-  if (from.kind === 'cell') { const card = state.cells[from.index]; return card ? [card] : null; }
-  const column = state.columns[from.index];
-  if (!column?.length) return null;
-  const at = from.at ?? column.length - 1;
-  if (!Number.isInteger(at) || at < 0 || at >= column.length) return null;
-  const cards = column.slice(at);
-  return cards.every((card, i) => i === 0 || stacks(cards[i - 1], card)) ? cards : null;
+function fitsFoundation(card: Card, pile: Card[], foundations: Card[][]) {
+  const top = pile.at(-1);
+  return top ? top.suit === card.suit && top.rank + 1 === card.rank :
+    card.rank === 1 && !foundations.some(other => other[0]?.suit === card.suit);
+}
+const fitsColumn = (card: Card, column: Card[]) => {
+  const top = column.at(-1);
+  return !top || (top.rank === card.rank + 1 && red(top) !== red(card));
+};
+/** Length of the ordered run (alternating colours, falling ranks) at the bottom of a column. */
+function runLength(column: Card[]) {
+  let n = column.length ? 1 : 0;
+  while (n < column.length && fitsColumn(column[column.length - n], [column[column.length - n - 1]])) n++;
+  return n;
+}
+/** Cards that can move as one: each free cell doubles nothing, each empty column (not the target) doubles. */
+export function maxRun(state: FreeCellPosition, toEmptyColumn: boolean): number {
+  const freeCells = state.cells.filter(cell => !cell).length;
+  const emptyColumns = state.tableau.filter(column => !column.length).length - (toEmptyColumn ? 1 : 0);
+  return (freeCells + 1) * 2 ** Math.max(0, emptyColumns);
 }
 
-export function freeCellLegal(state: FreeCellSnapshot, {from, to}: FreeCellMove): boolean {
-  const cards = freeCellRun(state, from);
-  if (!cards) return false;
-  if (to.kind === 'foundation') {
-    const pile = state.foundations[to.index];
-    if (!pile || cards.length !== 1) return false;
-    const top = pile.at(-1);
-    return top ? top.suit === cards[0].suit && top.rank + 1 === cards[0].rank :
-      cards[0].rank === 1; // foundation cards never leave, so an ace cannot already own another pile
+export function legalMoves(state: FreeCellPosition): FreeCellMove[] {
+  const moves: FreeCellMove[] = [];
+  const toFoundation = (card: Card, from: Spot) => state.foundations.forEach((pile, index) => {
+    if (fitsFoundation(card, pile, state.foundations)) moves.push({from, to: {kind: 'foundation', index}, count: 1});
+  });
+  const freeCell = state.cells.findIndex(cell => !cell);
+  state.cells.forEach((card, index) => {
+    if (!card) return;
+    const from: Spot = {kind: 'cell', index};
+    toFoundation(card, from);
+    state.tableau.forEach((column, to) => { if (fitsColumn(card, column)) moves.push({from, to: {kind: 'column', index: to}, count: 1}); });
+  });
+  state.tableau.forEach((column, index) => {
+    if (!column.length) return;
+    const from: Spot = {kind: 'column', index};
+    toFoundation(column.at(-1)!, from);
+    if (freeCell >= 0) moves.push({from, to: {kind: 'cell', index: freeCell}, count: 1});
+    const run = runLength(column);
+    state.tableau.forEach((target, to) => {
+      if (to === index) return;
+      const limit = Math.min(run, maxRun(state, !target.length));
+      for (let count = 1; count <= limit; count++) {
+        if (fitsColumn(column[column.length - count], target)) moves.push({from, to: {kind: 'column', index: to}, count});
+      }
+    });
+  });
+  return moves;
+}
+
+/** A card can go home without ever being needed on the table: both opposite-colour piles are close behind. */
+function safeHome(card: Card, foundations: Card[][]) {
+  if (card.rank <= 2) return true;
+  const height = (suit: Suit) => foundations.find(pile => pile[0]?.suit === suit)?.length ?? 0;
+  return suits.filter(suit => red({suit} as Card) !== red(card)).every(suit => height(suit) >= card.rank - 1);
+}
+
+function take(position: FreeCellPosition, from: Spot, count: number): Card[] {
+  if (from.kind === 'cell') { const card = position.cells[from.index]!; position.cells[from.index] = null; return [card]; }
+  const pile = from.kind === 'column' ? position.tableau[from.index] : position.foundations[from.index];
+  return pile.splice(pile.length - count);
+}
+function put(position: FreeCellPosition, to: Spot, cards: Card[]) {
+  if (to.kind === 'cell') position.cells[to.index] = cards[0];
+  else (to.kind === 'column' ? position.tableau : position.foundations)[to.index].push(...cards);
+}
+
+/** Moves cards that are safe to send home. Returns the moves made, for animation or counting. */
+function autoHome(position: FreeCellPosition): number {
+  let made = 0;
+  for (let found = true; found;) {
+    found = false;
+    const sources: Spot[] = [...position.cells.map((_, index) => ({kind: 'cell' as const, index})),
+      ...position.tableau.map((_, index) => ({kind: 'column' as const, index}))];
+    for (const from of sources) {
+      const card = from.kind === 'cell' ? position.cells[from.index] : position.tableau[from.index].at(-1);
+      if (!card || !safeHome(card, position.foundations)) continue;
+      const index = position.foundations.findIndex(pile => fitsFoundation(card, pile, position.foundations));
+      if (index < 0) continue;
+      put(position, {kind: 'foundation', index}, take(position, from, 1));
+      made++; found = true;
+    }
   }
-  // Cell to cell is pointless, so it is not a move.
-  if (to.kind === 'cell') return from.kind === 'column' && cards.length === 1 && state.cells[to.index] === null;
-  const target = state.columns[to.index];
-  if (!target || (from.kind === 'column' && from.index === to.index)) return false;
-  const top = target.at(-1);
-  if (top && !stacks(top, cards[0])) return false;
-  const emptyCells = state.cells.filter(cell => cell === null).length;
-  const emptyColumns = state.columns.filter(column => !column.length).length - (top ? 0 : 1);
-  return cards.length <= (emptyCells + 1) * 2 ** emptyColumns;
+  return made;
 }
 
-export function applyFreeCell(state: FreeCellState, move: FreeCellMove): FreeCellState {
-  if (!freeCellLegal(state, move)) throw Error('Illegal move');
-  const {from, to} = move;
-  // Cards are never mutated, so the old arrays can serve as the undo snapshot.
-  const snapshot: FreeCellSnapshot = {columns: state.columns, cells: state.cells, foundations: state.foundations, moves: state.moves};
-  const columns = state.columns.map(column => [...column]), cells = [...state.cells], foundations = state.foundations.map(pile => [...pile]);
-  let cards: Card[];
-  if (from.kind === 'cell') { cards = [cells[from.index]!]; cells[from.index] = null; }
-  else cards = columns[from.index].splice(from.at ?? columns[from.index].length - 1);
-  if (to.kind === 'cell') cells[to.index] = cards[0];
-  else (to.kind === 'column' ? columns : foundations)[to.index].push(...cards);
-  return {seed: state.seed, columns, cells, foundations, moves: state.moves + 1, history: [...state.history, snapshot].slice(-MAX_UNDO)};
+const same = (a: FreeCellMove, b: FreeCellMove) =>
+  a.count === b.count && a.from.kind === b.from.kind && a.from.index === b.from.index && a.to.kind === b.to.kind && a.to.index === b.to.index;
+
+/** Applies a legal move; with `auto`, safe cards then go home in the same undo step. */
+export function applyMove(state: FreeCellState, move: FreeCellMove, auto = true): FreeCellState {
+  if (!legalMoves(state).some(candidate => same(candidate, move))) throw Error('Illegal move');
+  const {history, seed, ...position} = state;
+  const next: FreeCellState = {seed, ...copy(position), history: [...history, position].slice(-MAX_UNDO)};
+  put(next, move.to, take(next, move.from, move.count));
+  if (auto) autoHome(next);
+  next.moves++;
+  return next;
 }
 
-export function undoFreeCell(state: FreeCellState): FreeCellState {
-  const previous = state.history.at(-1);
-  return previous ? {...previous, seed: state.seed, history: state.history.slice(0, -1)} : state;
+export function undo(state: FreeCellState): FreeCellState {
+  if (!state.history.length) return state;
+  return {...state, ...copy(state.history.at(-1)!), history: state.history.slice(0, -1)};
 }
 
-export const freeCellWon = (state: FreeCellSnapshot): boolean => state.foundations.reduce((sum, pile) => sum + pile.length, 0) === 52;
+export const isWon = (state: FreeCellPosition) => state.foundations.every(pile => pile.length === 13);
+export const isStuck = (state: FreeCellPosition) => !isWon(state) && legalMoves(state).length === 0;
+/** Ten points per card on the foundations, minus 10 per undo and 15 per hint asked for. */
+export const score = (state: FreeCellPosition, undos = 0, hints = 0) =>
+  Math.max(0, state.foundations.reduce((sum, pile) => sum + pile.length, 0) * 10 - undos * 10 - hints * 15);
 
-const wholeColumn = (state: FreeCellSnapshot, from: FreeCellFrom) =>
-  from.kind === 'column' && (from.at ?? state.columns[from.index].length - 1) === 0;
-
-/** Best destination for a card or run: foundation, then a non-empty column, an empty column, a free cell. */
-export function freeCellAuto(state: FreeCellSnapshot, from: FreeCellFrom): FreeCellMove | null {
-  const columns = state.columns.map((column, index) => ({column, index}));
-  const targets: FreeCellTo[] = [
-    ...state.foundations.map((_, index) => ({kind: 'foundation' as const, index})),
-    ...columns.filter(c => c.column.length).map(c => ({kind: 'column' as const, index: c.index})),
-    // Shifting a whole column to an empty one changes nothing.
-    ...(wholeColumn(state, from) ? [] : columns.filter(c => !c.column.length).map(c => ({kind: 'column' as const, index: c.index}))),
-    ...state.cells.map((_, index) => ({kind: 'cell' as const, index})),
-  ];
-  const to = targets.find(target => freeCellLegal(state, {from, to: target}));
-  return to ? {from, to} : null;
+/** Best single move to suggest. ponytail: a ranked guess, not a solver; it can walk in circles on a hard deal. */
+export function hint(state: FreeCellState): FreeCellMove | null {
+  const moves = legalMoves(state);
+  const whole = (m: FreeCellMove) => m.from.kind === 'column' && m.count === state.tableau[m.from.index].length;
+  const ontoCard = (m: FreeCellMove) => m.to.kind === 'column' && state.tableau[m.to.index].length > 0;
+  return moves.find(m => m.to.kind === 'foundation')
+    ?? moves.find(m => m.from.kind === 'column' && ontoCard(m) && !whole(m))
+    ?? moves.find(m => m.from.kind === 'cell' && ontoCard(m))
+    ?? moves.find(m => m.from.kind === 'cell' && m.to.kind === 'column')
+    ?? moves.find(m => m.from.kind === 'column' && m.to.kind === 'column' && !whole(m))
+    ?? moves.find(m => m.to.kind === 'cell')
+    ?? null;
 }
 
-function sources(state: FreeCellSnapshot): FreeCellFrom[] {
-  return [
-    ...state.cells.flatMap((card, index) => card ? [{kind: 'cell' as const, index}] : []),
-    ...state.columns.flatMap((column, index) => column.map((_, at) => ({kind: 'column' as const, index, at}))),
-  ].filter(from => freeCellRun(state, from));
+/** Where a tapped card goes on its own: home first, then onto a card, an empty column, a free cell. */
+export function autoTarget(state: FreeCellState, from: Spot): FreeCellMove | null {
+  const mine = legalMoves(state).filter(m => m.from.kind === from.kind && m.from.index === from.index);
+  const longest = (list: FreeCellMove[]) => list.sort((a, b) => b.count - a.count)[0];
+  return mine.find(m => m.to.kind === 'foundation')
+    ?? longest(mine.filter(m => m.to.kind === 'column' && state.tableau[m.to.index].length > 0))
+    ?? longest(mine.filter(m => m.to.kind === 'column'))
+    ?? mine.find(m => m.to.kind === 'cell') ?? null;
 }
 
-// ponytail: one-ply heuristic, not a solver; swap in a search if hints need to be reliably good.
-export function freeCellHint(state: FreeCellSnapshot): FreeCellMove | null {
-  let best: FreeCellMove | null = null, bestScore = 9;
-  for (const from of sources(state)) {
-    const move = freeCellAuto(state, from);
-    if (!move) continue;
-    const column = from.kind === 'column' ? state.columns[from.index] : null;
-    // A run already resting on a fitting card gains nothing by hopping to another column.
-    const settled = !!column && from.at! > 0 && stacks(column[from.at! - 1], column[from.at!]);
-    const score = move.to.kind === 'foundation' ? 0 : move.to.kind === 'cell' ? 4 :
-      settled ? 5 : state.columns[move.to.index].length ? 1 : 3;
-    if (score < bestScore) { best = move; bestScore = score; }
-  }
-  return best;
-}
-
-export function freeCellStuck(state: FreeCellSnapshot): boolean {
-  if (freeCellWon(state)) return false;
-  const targets: FreeCellTo[] = (['foundation', 'column', 'cell'] as const).flatMap(kind =>
-    Array.from({length: kind === 'column' ? 8 : 4}, (_, index) => ({kind, index})));
-  return !sources(state).some(from => targets.some(to => freeCellLegal(state, {from, to})));
-}
-
-function validateSnapshot(data: unknown): FreeCellSnapshot {
-  const bad = (): never => { throw Error('Invalid FreeCell data'); };
-  const d = data as {columns?: unknown; cells?: unknown; foundations?: unknown; moves?: unknown} | null;
-  if (!d || typeof d !== 'object') return bad();
-  const piles = (value: unknown, length: number): unknown[][] =>
-    Array.isArray(value) && value.length === length && value.every(Array.isArray) ? value : bad();
-  const card = (value: unknown): Card => {
-    const c = value as {suit?: Suit; rank?: number} | null;
-    if (!c || typeof c !== 'object' || !suits.includes(c.suit!) || !Number.isInteger(c.rank) || c.rank! < 1 || c.rank! > 13) return bad();
-    return {id: `${c.suit}${c.rank}`, suit: c.suit!, rank: c.rank!, up: true};
-  };
-  if (!Array.isArray(d.cells) || d.cells.length !== 4 || !Number.isInteger(d.moves) || (d.moves as number) < 0) return bad();
-  const columns = piles(d.columns, 8).map(column => column.map(card));
-  const foundations = piles(d.foundations, 4).map(pile => pile.map(card));
-  const cells = d.cells.map(cell => cell === null ? null : card(cell));
-  const all = [...columns.flat(), ...foundations.flat(), ...cells.filter(cell => cell !== null)];
-  if (all.length !== 52 || new Set(all.map(c => c.id)).size !== 52 ||
-      !foundations.every(pile => pile.every((c, i) => c.rank === i + 1 && c.suit === pile[0].suit))) return bad();
-  return {columns, cells, foundations, moves: d.moves as number};
-}
-
-/** Rebuilds saved data into a trusted state; throws unless it holds exactly the 52 unique cards. */
-export function validateFreeCell(data: unknown): FreeCellState {
-  const d = data as {seed?: unknown; history?: unknown} | null;
-  if (!d || typeof d !== 'object' || !Number.isSafeInteger(d.seed) || !Array.isArray(d.history) || d.history.length > MAX_UNDO)
-    throw Error('Invalid FreeCell data');
-  return {...validateSnapshot(d), seed: d.seed as number, history: d.history.map(validateSnapshot)};
+export function restoreFreeCell(data: unknown): FreeCellState {
+  const s = data as FreeCellState;
+  if (!s || !Number.isSafeInteger(s.seed) || !Array.isArray(s.cells) || s.cells.length !== 4 ||
+      !Array.isArray(s.foundations) || s.foundations.length !== 4 || !Array.isArray(s.tableau) || s.tableau.length !== 8 ||
+      !Array.isArray(s.history) || !Number.isInteger(s.moves) || s.moves < 0) throw Error('Invalid FreeCell game');
+  const cards = [...s.cells.filter((c): c is Card => !!c), ...s.tableau.flat(), ...s.foundations.flat()];
+  if (cards.length !== 52 || new Set(cards.map(c => c.id)).size !== 52 ||
+      cards.some(c => !suits.includes(c.suit) || c.rank < 1 || c.rank > 13 || c.id !== `${c.suit}${c.rank}` || !c.up)) throw Error('Corrupt FreeCell cards');
+  if (s.foundations.some(pile => pile.some((c, i) => c.rank !== i + 1 || c.suit !== pile[0].suit))) throw Error('Corrupt foundation');
+  return s;
 }

@@ -1,18 +1,18 @@
 import {File,Paths} from 'expo-file-system';
-import type {Difficulty} from '../../src/domain/solitaire/klondike';
 export type Season='auto'|'spring'|'summer'|'autumn'|'winter';
 export type CardStyle='illustrated'|'classic';
 export type CardSize='small'|'normal'|'large';
 export type CardBackStyle='floral'|'autumn'|'winter'|'botanical'|'woodland'|'stars';
 export type AnimationSpeed='calm'|'normal'|'fast';
+export type Difficulty='easy'|'normal'|'hard';
 export type CozySettings={season:Season;cardStyle:CardStyle;doubleTap:boolean;drawPreference:1|3;
   cardSize:CardSize;cardBack:CardBackStyle;autoHints:boolean;animationSpeed:AnimationSpeed;autoMove:boolean;
-  sound:boolean;haptics:boolean;showClock:boolean;introSeen:boolean;
-  difficulty:Difficulty;music:boolean;reminder:boolean;table:TableStyle};
+  sound:boolean;haptics:boolean;showClock:boolean;difficulty:Difficulty;introSeen:boolean;
+  music:boolean;reminder:boolean;table:TableStyle};
 export type TableStyle='green'|'blue'|'burgundy'|'plum';
 export const defaultSettings:CozySettings={season:'auto',cardStyle:'illustrated',doubleTap:true,drawPreference:3,
   cardSize:'normal',cardBack:'floral',autoHints:false,animationSpeed:'normal',autoMove:true,
-  sound:true,haptics:true,showClock:false,introSeen:false,difficulty:'normal',music:true,reminder:false,table:'green'};
+  sound:true,haptics:true,showClock:false,difficulty:'normal',introSeen:false,music:true,reminder:false,table:'green'};
 const valid=['auto','spring','summer','autumn','winter'];
 const active=()=>new File(Paths.document,'cozy-v3-settings.json');
 const pending=()=>new File(Paths.document,'cozy-v3-settings.pending.json');
@@ -39,12 +39,15 @@ export function validateSettings(data:unknown):CozySettings{
   if(value.version===3)return {...defaultSettings,...v3,introSeen:true};
   const flags=['sound','haptics','showClock','introSeen'] as const;
   if(flags.some(key=>typeof value[key]!=='boolean'))throw Error('Invalid version 4 settings');
-  const v4={...defaultSettings,...v3,sound:value.sound as boolean,haptics:value.haptics as boolean,showClock:value.showClock as boolean,introSeen:value.introSeen as boolean};
-  // Version 4 had an on/off "solvable only" switch; it maps to normal or random deals.
-  if(value.version===4)return {...v4,difficulty:value.winnable?'normal':'random'};
-  if(!['easy','normal','hard','random'].includes(value.difficulty as string)||!['green','blue','burgundy','plum'].includes(value.table as string)||
-    typeof value.music!=='boolean'||typeof value.reminder!=='boolean')throw Error('Invalid version 5 settings');
-  return {...v4,difficulty:value.difficulty as Difficulty,music:value.music as boolean,reminder:value.reminder as boolean,table:value.table as TableStyle};
+  // Version 4 had "only solvable deals" (the greedy-winnable, easy ones) or fully random deals.
+  if(value.version===4&&typeof value.winnable!=='boolean')throw Error('Invalid version 4 settings');
+  if(value.version===5&&!['easy','normal','hard'].includes(value.difficulty as string))throw Error('Invalid difficulty');
+  const difficulty=value.version===4?(value.winnable?'easy':'normal'):value.difficulty as Difficulty;
+  // Music, reminder and table colour came later in version 5, so a file without them gets the defaults.
+  const music=value.music??defaultSettings.music,reminder=value.reminder??false,table=value.table??'green';
+  if(typeof music!=='boolean'||typeof reminder!=='boolean'||!['green','blue','burgundy','plum'].includes(table as string))throw Error('Invalid version 5 settings');
+  return {...v3,sound:value.sound as boolean,haptics:value.haptics as boolean,showClock:value.showClock as boolean,
+    difficulty,introSeen:value.introSeen as boolean,music,reminder,table:table as TableStyle};
 }
 export async function readSettings():Promise<CozySettings>{
   const file=active();return file.exists?validateSettings(JSON.parse(await file.text())):defaultSettings;

@@ -1,101 +1,86 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newFreeCell,freeCellLegal,applyFreeCell,undoFreeCell,freeCellWon,freeCellAuto,freeCellHint,freeCellStuck,validateFreeCell} from '../../src/domain/solitaire/freecell.ts';
+import {newFreeCell, legalMoves, applyMove, undo, isWon, maxRun, hint, autoTarget, restoreFreeCell, score} from '../../src/domain/solitaire/freecell.ts';
 import type {FreeCellState} from '../../src/domain/solitaire/freecell.ts';
 import type {Card} from '../../src/domain/solitaire/klondike.ts';
 
-const card=(id:string):Card=>({id,suit:id[0] as Card['suit'],rank:Number(id.slice(1)),up:true});
-const run=['S6','H5','S4','H3','C2'];
-/** Column 0 ends in a 5-card run, column 1 is a lone D7; the rest is spread over cells and the other columns. */
-function position(filledCells:number,emptyColumn:boolean):FreeCellState{
-  const rest=['C','D','H','S'].flatMap(s=>Array.from({length:13},(_,i)=>`${s}${i+1}`)).filter(id=>!run.includes(id)&&id!=='D7');
-  const cells=[0,1,2,3].map(i=>i<filledCells?card(rest.pop()!):null);
-  const columns:Card[][]=Array.from({length:8},()=>[]);
-  columns[0]=['C13',...run].map(card);columns[1]=[card('D7')];
-  rest.filter(id=>id!=='C13').forEach((id,i)=>columns[2+i%(emptyColumn?5:6)].push(card(id)));
-  return validateFreeCell({seed:1,columns,cells,foundations:[[],[],[],[]],moves:0,history:[]});
+const card = (id: string): Card => ({id, suit: id[0] as Card['suit'], rank: Number(id.slice(1)), up: true});
+/** A position with the named columns and cells; every other card sits finished on its foundation. */
+function arranged(columns: string[][], cells: (string | null)[] = []): FreeCellState {
+  const used = new Set([...columns.flat(), ...cells.filter(Boolean) as string[]]);
+  const foundations = ['C', 'D', 'H', 'S'].map(suit => {
+    const pile: Card[] = [];
+    for (let rank = 1; rank <= 13 && !used.has(`${suit}${rank}`); rank++) pile.push(card(`${suit}${rank}`));
+    return pile;
+  });
+  const tableau = columns.map(column => column.map(card));
+  while (tableau.length < 8) tableau.push([]);
+  return {seed: 1, moves: 0, history: [], foundations, tableau,
+    cells: [0, 1, 2, 3].map(i => cells[i] ? card(cells[i]!) : null)};
 }
 
-test('freecell deal is deterministic with 52 unique face-up cards in 7,7,7,7,6,6,6,6',()=>{
-  const game=newFreeCell(42);
-  assert.deepEqual(game,newFreeCell(42));
-  assert.notDeepEqual(game.columns,newFreeCell(43).columns);
-  assert.deepEqual(game.columns.map(c=>c.length),[7,7,7,7,6,6,6,6]);
-  const cards=game.columns.flat();
-  assert.equal(new Set(cards.map(c=>c.id)).size,52);
-  assert.ok(cards.every(c=>c.up));
-  assert.ok(!freeCellWon(game)&&!freeCellStuck(game));
+test('deal: 52 unique face-up cards in columns of 7 and 6, same seed same deal', () => {
+  const game = newFreeCell(42);
+  assert.deepEqual(game.tableau.map(c => c.length), [7, 7, 7, 7, 6, 6, 6, 6]);
+  assert.equal(new Set(game.tableau.flat().map(c => c.id)).size, 52);
+  assert.ok(game.tableau.flat().every(c => c.up));
+  assert.deepEqual(newFreeCell(42), game);
+  assert.notDeepEqual(newFreeCell(43).tableau, game.tableau);
 });
 
-test('freecell rejects illegal moves and applies legal ones',()=>{
-  const s=position(0,false);
-  assert.ok(!freeCellLegal(s,{from:{kind:'column',index:0,at:0},to:{kind:'column',index:1}})); // C13 breaks the run
-  assert.ok(!freeCellLegal(s,{from:{kind:'column',index:0,at:4},to:{kind:'cell',index:0}})); // a run cannot enter a cell
-  assert.ok(!freeCellLegal(s,{from:{kind:'column',index:0},to:{kind:'foundation',index:0}})); // C2 before the ace
-  assert.ok(!freeCellLegal(s,{from:{kind:'column',index:0},to:{kind:'column',index:1}})); // C2 on D7
-  assert.ok(!freeCellLegal(s,{from:{kind:'column',index:0},to:{kind:'column',index:0}}));
-  assert.ok(!freeCellLegal(s,{from:{kind:'cell',index:0},to:{kind:'column',index:1}})); // empty cell
-  assert.throws(()=>applyFreeCell(s,{from:{kind:'column',index:0},to:{kind:'column',index:1}}));
-  const inCell=applyFreeCell(s,{from:{kind:'column',index:0},to:{kind:'cell',index:2}});
-  assert.equal(inCell.cells[2]?.id,'C2');
-  assert.ok(!freeCellLegal(inCell,{from:{kind:'column',index:0},to:{kind:'cell',index:2}})); // occupied
-  assert.ok(!freeCellLegal(inCell,{from:{kind:'cell',index:2},to:{kind:'cell',index:3}}));
+test('supermove size follows free cells and empty columns', () => {
+  const game = arranged([['C13'], ['D13']], [null, null, 'S13', 'H13']);
+  assert.equal(maxRun(game, false), 3 * 2 ** 6);
+  assert.equal(maxRun(game, true), 3 * 2 ** 5);
+  const full = arranged([['C13'], ['D13'], ['H13'], ['S13'], ['C12'], ['D12'], ['H12'], ['S12']], ['C11', 'D11', 'H11', 'S11']);
+  assert.equal(maxRun(full, false), 1);
 });
 
-test('freecell run length is limited by empty cells and columns',()=>{
-  const move={from:{kind:'column' as const,index:0,at:1},to:{kind:'column' as const,index:1}};
-  assert.ok(freeCellLegal(position(0,false),move)); // 5 <= (4+1)*1
-  assert.ok(!freeCellLegal(position(1,false),move)); // 5 > (3+1)*1
-  assert.ok(!freeCellLegal(position(3,true),move)); // 5 > (1+1)*2
-  assert.ok(freeCellLegal(position(2,true),move)); // 5 <= (2+1)*2
-  // An empty destination does not count towards its own limit.
-  const full=position(4,true);
-  assert.ok(!freeCellLegal(full,{from:{kind:'column',index:0,at:4},to:{kind:'column',index:7}}));
-  assert.ok(freeCellLegal(full,{from:{kind:'column',index:0,at:5},to:{kind:'column',index:7}}));
-  const moved=applyFreeCell(position(0,false),move);
-  assert.deepEqual(moved.columns[1].map(c=>c.id),['D7',...run]);
-  assert.deepEqual(freeCellAuto(position(0,false),move.from),move);
+test('a run moves only as far as cells and columns allow', () => {
+  // Run D10 C9 H8 under a spade king, target S11; one free cell and no empty column: two cards may move.
+  const columns = [['S13', 'D10', 'C9', 'H8'], ['C11'], ['H13'], ['D13'], ['C13'], ['H12'], ['D12'], ['S12']];
+  const tight = arranged(columns, ['S11', 'D11', 'H11', null]);
+  const moves = legalMoves(tight).filter(m => m.from.kind === 'column' && m.from.index === 0 && m.to.kind === 'column');
+  assert.deepEqual(moves.map(m => m.count), []); // C11 is black, D10 is red: fits, but run of 3 > limit 2
+  const roomy = arranged(columns, ['S11', null, 'H11', null]);
+  assert.ok(legalMoves(roomy).some(m => m.from.index === 0 && m.to.kind === 'column' && m.to.index === 1 && m.count === 3));
 });
 
-test('freecell undo restores the previous position and history is capped',()=>{
-  const start=newFreeCell(7);
-  const move=freeCellHint(start)!;
-  assert.ok(freeCellLegal(start,move));
-  const next=applyFreeCell(start,move);
-  assert.deepEqual([next.moves,next.history.length],[1,1]);
-  assert.deepEqual(undoFreeCell(next),start);
-  assert.equal(undoFreeCell(start),start);
-  let s=position(0,false); // shuttle a card between a cell and its column
-  for(let i=0;i<120;i++)s=applyFreeCell(s,i%2?{from:{kind:'cell',index:0},to:{kind:'column',index:0}}:{from:{kind:'column',index:0},to:{kind:'cell',index:0}});
-  assert.deepEqual([s.moves,s.history.length],[120,100]);
+test('safe cards go home on their own, and undo takes back the whole step', () => {
+  const game = arranged([['C2', 'H5'], ['C3']], [null, null, null, null]);
+  game.foundations = game.foundations.map(pile => pile[0]?.suit === 'C' ? [] : pile);
+  game.foundations[0] = [card('C1')];
+  // Move H5 to a cell: C2 and then C3 are now free and safe, so both go home.
+  const next = applyMove(game, {from: {kind: 'column', index: 0}, to: {kind: 'cell', index: 0}, count: 1});
+  assert.equal(next.foundations[0].length, 3);
+  assert.equal(next.moves, 1);
+  assert.deepEqual(undo(next).tableau, game.tableau);
+  assert.throws(() => applyMove(game, {from: {kind: 'column', index: 1}, to: {kind: 'column', index: 0}, count: 1}));
 });
 
-test('freecell validate round-trips saves and rejects garbage',()=>{
-  const game=applyFreeCell(newFreeCell(3),freeCellHint(newFreeCell(3))!);
-  assert.deepEqual(validateFreeCell(JSON.parse(JSON.stringify(game))),game);
-  for(const bad of [null,'x',{},{...game,seed:'1'},{...game,columns:game.columns.slice(1)},{...game,moves:-1},{...game,history:[{}]}])
-    assert.throws(()=>validateFreeCell(bad));
-  const duplicate=JSON.parse(JSON.stringify(game));
-  duplicate.columns[0][0]=duplicate.columns[1][0];
-  assert.throws(()=>validateFreeCell(duplicate));
-  const missing=JSON.parse(JSON.stringify(game));
-  missing.columns[0].pop();
-  assert.throws(()=>validateFreeCell(missing));
+test('last card home wins; hint and tap target prefer the foundation', () => {
+  const game = arranged([['S13']]);
+  const move = hint(game)!;
+  assert.equal(move.to.kind, 'foundation');
+  assert.deepEqual(autoTarget(game, {kind: 'column', index: 0}), move);
+  const won = applyMove(game, move, false);
+  assert.ok(isWon(won));
+  assert.equal(score(won, 1, 1), 520 - 25);
 });
 
-test('freecell detects wins and dead ends',()=>{
-  const suits=['C','D','H','S'];
-  const won=validateFreeCell({seed:1,columns:Array.from({length:8},()=>[]),cells:[null,null,null,null],
-    foundations:suits.map(s=>Array.from({length:13},(_,i)=>card(`${s}${i+1}`))),moves:60,history:[]});
-  assert.ok(freeCellWon(won)&&!freeCellStuck(won));
-  assert.equal(freeCellHint(won),null);
-  // Cells full, kings and twos on top, threes and aces buried: nothing can move.
-  const tops=suits.flatMap(s=>[`${s}13`,`${s}2`]),held=suits.map(s=>`${s}5`);
-  const rest=suits.flatMap(s=>Array.from({length:13},(_,i)=>`${s}${i+1}`)).filter(id=>!tops.includes(id)&&!held.includes(id))
-    .sort((x,y)=>Number(y.slice(1)==='3')-Number(x.slice(1)==='3'));
-  const columns:Card[][]=Array.from({length:8},()=>[]);
-  [...rest,...tops].forEach((id,i)=>columns[i%8].push(card(id)));
-  const stuck=validateFreeCell({seed:1,columns,cells:held.map(card),foundations:[[],[],[],[]],moves:0,history:[]});
-  assert.ok(freeCellStuck(stuck));
-  assert.equal(freeCellHint(stuck),null);
+test('restore accepts a saved game and rejects a broken one', () => {
+  const game = applyMove(newFreeCell(7), legalMoves(newFreeCell(7))[0]);
+  assert.deepEqual(restoreFreeCell(JSON.parse(JSON.stringify(game))), game);
+  const broken = JSON.parse(JSON.stringify(game));
+  broken.tableau[0].push(broken.tableau[1][0]);
+  assert.throws(() => restoreFreeCell(broken));
+});
+
+test('a long hint-driven playout stays legal', () => {
+  // Not a solver test: it checks that a long run of suggested moves keeps the game legal.
+  for (let seed = 1; seed <= 20; seed++) {
+    let game = newFreeCell(seed);
+    for (let i = 0; i < 300 && !isWon(game); i++) { const m = hint(game); if (!m) break; game = applyMove(game, m); }
+    assert.equal([...game.cells.filter(Boolean), ...game.tableau.flat(), ...game.foundations.flat()].length, 52);
+  }
 });

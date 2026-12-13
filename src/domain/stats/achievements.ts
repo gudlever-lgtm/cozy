@@ -1,5 +1,4 @@
 import type {Stats} from './stats.ts';
-import {dailyStreak} from './stats.ts';
 
 /** Goals that give points a purpose. Each pays its reward once, through the ledger id `achievement-<id>`. */
 export type Achievement={id:string;title:string;description:string;reward:number;done:(stats:Stats)=>boolean};
@@ -15,8 +14,6 @@ export const achievements:Achievement[]=[
   {id:'moves-120',title:'Få træk',description:'Vind med højst 120 flytninger',reward:20,done:s=>under(s.bestMoves,120)},
   {id:'score-700',title:'700 point',description:'Få 700 point i ét spil',reward:30,done:s=>(s.bestScore??0)>=700},
   {id:'score-900',title:'900 point',description:'Få 900 point i ét spil',reward:60,done:s=>(s.bestScore??0)>=900},
-  {id:'daily-7',title:'En uge med dagens kabale',description:'Løs dagens kabale 7 dage i træk',reward:40,done:s=>dailyStreak(s.dailyWins)>=7||s.dailyWins.length>=30},
+  {id:'daily-7',title:'En uge med dagens kabale',description:'Løs dagens kabale 7 gange',reward:40,done:s=>s.dailyWins.length>=7},
   {id:'daily-30',title:'Tredive dage',description:'Løs dagens kabale 30 gange',reward:150,done:s=>s.dailyWins.length>=30},
-  {id:'freecell-1',title:'FreeCell',description:'Vind en FreeCell',reward:15,done:s=>s.freecellWon>=1},
-  {id:'freecell-10',title:'FreeCell-mester',description:'Vind 10 FreeCell',reward:50,done:s=>s.freecellWon>=10},
 ];
