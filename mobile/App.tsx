@@ -934,11 +934,11 @@ export default function App() {
           {icon:'✧',label:'Tip',disabled:false,onPress:freecellHintNow},
           {icon:'↻',label:'Nyt spil',disabled:false,onPress:()=>confirmNewGame(startFreeCell)},
         ]:[
-          {icon:'↶',label:'Fortryd',disabled:autoRunning||game.history.length===0,onPress:undoMove},
-          {icon:'✧',label:'Tip',disabled:autoRunning,onPress:()=>{if(hint(game).move)setAssists({...assists,hints:assists.hints+1});showHint();}},
-          {icon:'⇧',label:'Auto-tøm',disabled:!settings.autoMove||!canAutoFinish(game)||autoRunning,onPress:()=>{void playFinish();}},
-          {icon:'↻',label:'Nyt spil',disabled:autoRunning,onPress:()=>confirmNewGame(()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true))},
-        ]).map(action=><Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} accessibilityHint={klondikeOff?undefined:action.label==='Fortryd'&&game.history.length===0?'Tilgængelig efter dit første træk':action.label==='Auto-tøm'&&!canAutoFinish(game)?'Tilgængelig når resten af kabalen kan afsluttes automatisk':undefined} accessibilityState={{disabled:action.disabled}} disabled={action.disabled} onPress={action.onPress}
+          {icon:'↶',label:'Fortryd',disabled:game.history.length===0,onPress:undoMove},
+          {icon:'✧',label:'Tip',disabled:false,onPress:()=>{if(hint(game).move)setAssists({...assists,hints:assists.hints+1});showHint();}},
+          {icon:'⇧',label:'Auto-tøm',disabled:!settings.autoMove||!canAutoFinish(game),onPress:()=>{void playFinish();}},
+          {icon:'↻',label:'Nyt spil',disabled:false,onPress:()=>confirmNewGame(()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true))},
+        ]).map(action=><Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} accessibilityHint={klondikeOff?undefined:action.label==='Fortryd'&&game.history.length===0?'Tilgængelig efter dit første træk':action.label==='Auto-tøm'&&!canAutoFinish(game)?'Tilgængelig når resten af kabalen kan afsluttes automatisk':undefined} accessibilityState={{disabled:action.disabled||autoRunning}} disabled={action.disabled||autoRunning} onPress={action.onPress}
           style={({pressed})=>[styles.iconAction,action.disabled&&styles.iconActionDisabled,pressed&&styles.pressed]}><View pointerEvents="none" style={styles.gloss}/><Text style={styles.iconActionGlyph}>{action.icon}</Text><Text style={styles.iconActionLabel}>{action.label}</Text></Pressable>)}
       </View>
       </View>
