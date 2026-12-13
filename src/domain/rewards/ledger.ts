@@ -30,3 +30,7 @@ export function validateLedger(ledger: Ledger): Ledger {
   if (rebuilt.entries.length !== ledger.entries.length) throw Error('Repeated ledger entry');
   return rebuilt;
 }
+
+/** Records an entry unless its id is already there, whatever its amount: rewards whose size changed in an update stay as first paid. */
+export const recordOnce = (ledger: Ledger, entry: Entry): Ledger =>
+  ledger.entries.some(item => item.id === entry.id) ? ledger : record(ledger, entry);

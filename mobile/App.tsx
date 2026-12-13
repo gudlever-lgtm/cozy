@@ -4,9 +4,9 @@ import type {SvgProps} from 'react-native-svg';
 import {Alert, Animated, BackHandler, Easing, Image, ImageBackground, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
 import {StatusBar} from 'expo-status-bar';
 import {quarantine} from './src/quarantine';
-import {applyMove, canAutoFinish, hint, isStuck, isWon, legalMoves, newGame, score, undo, winnableSeed} from '../src/domain/solitaire/klondike';
+import {applyMove, canAutoFinish, dealIsEasy, dealSeed, hint, isStuck, isWon, legalMoves, newGame, score, undo} from '../src/domain/solitaire/klondike';
 import type {Card,Move,State} from '../src/domain/solitaire/klondike';
-import {balance, emptyLedger, record} from '../src/domain/rewards/ledger';
+import {balance, emptyLedger, record, recordOnce} from '../src/domain/rewards/ledger';
 import type {Ledger} from '../src/domain/rewards/ledger';
 import {loadGame, saveGame} from '../src/persistence/save';
 import {nativeSaveStore} from './src/nativeSave';
@@ -14,7 +14,8 @@ import {readGarden,writeGarden} from './src/nativeGarden';
 import type {DecorationPlacement} from '../src/domain/garden/layout';
 import {clampGardenOffset} from '../src/domain/garden/viewport';
 import {moveGardenDecoration} from '../src/domain/garden/drag';
-import {gardenChapters,unlockedChapter,specialDecorationUnlocked} from '../src/domain/garden/chapters';
+import {chapterOpen,decorationPrice,gardenChapters,unlockedChapter,specialDecorationUnlocked} from '../src/domain/garden/chapters';
+import type {ChapterId} from '../src/domain/garden/chapters';
 import {cozyLayout} from '../src/domain/ui/responsive';
 import {defaultSettings,readSettings,writeSettings} from './src/nativeSettings';
 import type {Season,CozySettings} from './src/nativeSettings';
@@ -30,12 +31,12 @@ import {pruneQuestEvents,recordQuestEvent,quests} from '../src/domain/quests/que
 import type {QuestEvent,QuestEventKind} from '../src/domain/quests/quests';
 import {readQuestEvents,writeQuestEvents} from './src/nativeQuestEvents';
 import {checkForCozyUpdate} from './src/checkUpdate';
-import {activeModeIndex,cardBackPrices,cardBackUnlocked,modeUnlocked,solitaireModes,totalSolitaireWins} from '../src/domain/solitaire/progression';
+import {activeModeIndex,cardBackPrices,cardBackUnlocked,dailyStreakBonus,modeUnlocked,solitaireModes,totalSolitaireWins,winReward} from '../src/domain/solitaire/progression';
 import {glowTargets,glowTileCount,glowPositions} from '../src/domain/minigames/glow';
 import {seasonQuestion} from '../src/domain/minigames/seasons';
 import {hiddenRoomObjects,hiddenRoomTitle,hiddenRoomCount,hiddenObjectPosition,hiddenTargetIds,movingObjectStart} from '../src/domain/minigames/hiddenObjects';
 import {HiddenProp} from './src/HiddenProp';
-import {dailyKey,dailySeedBase,emptyStats,gameStarted,gameWon} from '../src/domain/stats/stats';
+import {dailyKey,dailySeedBase,dailyStreak,emptyStats,gameStarted,gameWon} from '../src/domain/stats/stats';
 import type {Stats} from '../src/domain/stats/stats';
 import {readStats,writeStats} from './src/nativeStats';
 import {configureFeedback,feedback} from './src/feedback';
@@ -65,17 +66,20 @@ const tabs = [
   {id:'settings',label:'Indstil',icon:require('./assets/illustrations/nav-icon-4.webp')},
 ] as const;
 // Kinds 3 and 4 are milestone rewards (price 0); the rest are bought with Lysglimt.
+// Price is the base price: each copy already in the garden adds it once more (decorationPrice).
 const decorations:{name:string;price:number;image?:ImageSourcePropType;Art?:React.ComponentType<SvgProps>}[] = [
-  {name:'Bænk',price:5,image:require('./assets/illustrations/bench.webp')},
-  {name:'Springvand',price:5,image:require('./assets/illustrations/fountain.webp')},
-  {name:'Blomster',price:5,image:require('./assets/illustrations/flower-pots.webp')},
+  {name:'Bænk',price:10,image:require('./assets/illustrations/bench.webp')},
+  {name:'Springvand',price:10,image:require('./assets/illustrations/fountain.webp')},
+  {name:'Blomster',price:10,image:require('./assets/illustrations/flower-pots.webp')},
   {name:'Skovven',price:0,image:require('./assets/illustrations/memory-animal-0.webp')},
   {name:'Vinterven',price:0,image:require('./assets/illustrations/memory-animal-1.webp')},
-  {name:'Fuglehus',price:10,Art:Birdhouse},
-  {name:'Lanterne',price:10,Art:Lantern},
-  {name:'Vandkande',price:10,Art:WateringCan},
-  {name:'Blomstervogn',price:15,Art:FlowerCart},
-  {name:'Espalier',price:15,Art:Trellis},
+  {name:'Fuglehus',price:20,Art:Birdhouse},
+  {name:'Lanterne',price:20,Art:Lantern},
+  {name:'Vandkande',price:20,Art:WateringCan},
+  {name:'Blomstervogn',price:30,Art:FlowerCart},
+  {name:'Espalier',price:30,Art:Trellis},
+  {name:'Kaninen',price:150,image:require('./assets/illustrations/memory-animal-2.webp')},
+  {name:'Uglen',price:250,image:require('./assets/illustrations/memory-animal-3.webp')},
 ];
 const special=(kind:number):kind is 3|4=>kind===3||kind===4;
 const shopBacks=[{id:'botanical',label:'Botanik'},{id:'woodland',label:'Skov'},{id:'stars',label:'Stjerner'}] as const;
@@ -257,7 +261,7 @@ export default function App() {
   const [placed,setPlaced] = useState<DecorationPlacement[]>([]);
   const [gardenTool,setGardenTool] = useState<number|null>(null);
   const [gardenToolsOpen,setGardenToolsOpen]=useState(false);
-  const [gardenChapter,setGardenChapter]=useState<0|1|2>(0);
+  const [gardenChapter,setGardenChapter]=useState<ChapterId>(0);
   const [movingDecoration,setMovingDecoration] = useState<string|null>(null);
   const panOrigin = useRef({x:0,y:0});
   const gardenViewportRef=useRef({width:1,height:1,zoom:1});
@@ -280,8 +284,15 @@ export default function App() {
   const wideLandscapeDock=landscape&&width>=840;
   const animationFactor={calm:1.5,normal:1,fast:0.6}[settings.animationSpeed];
   const won=isWon(game);
+  // Undos and hints asked for cost points; reset with each new deal. ponytail: not saved, so a restart forgives them.
+  const [assistState,setAssistState]=useState({seed:game.seed,undos:0,hints:0});
+  const assists=assistState.seed===game.seed?assistState:{seed:game.seed,undos:0,hints:0};
+  const setAssists=setAssistState;
+  const points=score(game,assists.undos,assists.hints);
   const today=String(dailySeedBase()/1000);
   const daily=dailyKey(game.seed)!==null;
+  const dayLabel=daily&&dailyKey(game.seed)!==today?` · ${Number(dailyKey(game.seed)!.slice(6))}/${Number(dailyKey(game.seed)!.slice(4,6))}`:'';
+  const winAmount=useMemo(()=>won?winReward(dealIsEasy(game.seed,game.drawCount,game.maxPasses))+(dailyKey(game.seed)===today?dailyStreakBonus(dailyStreak(stats.dailyWins,today)):0):0,[won,game.seed,game.drawCount,game.maxPasses,today]);
   const stuckKey=`${game.seed}-${game.moves}`;
   const stuck=useMemo(()=>game.moves>0&&!isWon(game)&&isStuck(game),[game]);
   // Draw-three shows the two cards under the playable one.
@@ -299,7 +310,7 @@ export default function App() {
   useEffect(()=>setOffset(current=>clampGardenOffset(current,zoom,gardenWidth,gardenHeight)),[zoom,gardenWidth,gardenHeight]);
   const month=new Date().getMonth();
   const actualSeason=season==='auto'?(month===11||month<2?'winter':month<5?'spring':month<8?'summer':'autumn'):season;
-  const gardenScene=gardenChapter===1?'spring':gardenChapter===2?'winter':actualSeason;
+  const gardenScene=([actualSeason,'spring','winter','autumn','summer'] as const)[gardenChapter];
 
   function placeInGarden(x:number,y:number){
     // SVG art and touch surface share the same scaled coordinate system.
@@ -311,7 +322,7 @@ export default function App() {
       setMessage('Dekoration flyttet og gemt');
     }else if(gardenTool!==null){
       if(placed.length>=64){setMessage('Haven er fuld');return;}
-      const price=decorations[gardenTool].price;
+      const price=decorationPrice(decorations[gardenTool].price,placed.filter(item=>item.kind===gardenTool).length);
       if(special(gardenTool)){
         if(!specialDecorationUnlocked(ledger,gardenTool)){setMessage('Hent først milepælsbelønningen under Opgaver');return;}
         if(placed.some(item=>item.kind===gardenTool)){setMessage('Denne særlige dekoration er allerede placeret');return;}
@@ -325,6 +336,12 @@ export default function App() {
       }catch{setMessage(`Du skal bruge ${price} Lysglimt for at placere denne dekoration`);}
       setGardenTool(null);
     }
+  }
+  function openChapter(id:ChapterId,title:string,price:number){
+    if(balance(ledger)<price){setMessage(`${title} åbnes for ${price} Lysglimt · du har ${balance(ledger)}`);return;}
+    const buy=()=>{setLedger(previous=>record(previous,{id:`garden-chapter-${id}`,type:'spend',amount:price,reason:`Åbnede ${title}`}));
+      feedback('coin');setGardenChapter(id);setGardenTool(null);setMovingDecoration(null);setZoom(1);setOffset({x:0,y:0});setMessage(`${title} er åbnet ✨`);};
+    if(Platform.OS==='web')buy();else Alert.alert(`Åbn ${title}?`,`Prisen er ${price} Lysglimt.`,[{text:'Fortryd',style:'cancel'},{text:'Åbn',onPress:buy}]);
   }
   function removeDecoration(id:string){
     const item=placed.find(d=>d.id===id);if(!item)return;
@@ -463,18 +480,23 @@ export default function App() {
   useEffect(()=>{
     if(!loaded || !isWon(game))return;
     const mode=solitaireModes[activeModeIndex(game.drawCount,game.maxPasses)];
-    setLedger(previous=>record(previous,{id:`solitaire-win-${mode.id}-${game.seed}`,type:'earn',amount:25,reason:`${mode.title} gennemført`}));
+    // recordOnce: a replayed deal paid under older reward sizes keeps its first entry instead of conflicting.
+    setLedger(previous=>{
+      let next=recordOnce(previous,{id:`solitaire-win-${mode.id}-${game.seed}`,type:'earn',amount:winReward(dealIsEasy(game.seed,game.drawCount,game.maxPasses)),reason:`${mode.title} gennemført`});
+      if(dailyKey(game.seed)===today)next=recordOnce(next,{id:`daily-streak-${today}`,type:'earn',amount:dailyStreakBonus(dailyStreak(stats.dailyWins,today)),reason:'Dagens kabale'});
+      return next;
+    });
     if(questEventsLoaded){trackQuest('solitaire-win',`solitaire-win-${mode.id}-${game.seed}`);
       if(game.drawCount===3)trackQuest('three-win',`three-win-${game.seed}`);}
-    if(statsLoaded&&stats.wonSeed!==game.seed){feedback('win');setStats(current=>gameWon(current,game.seed,game.moves,seconds.current));}
+    if(statsLoaded&&stats.wonSeed!==game.seed){feedback('win');setStats(current=>gameWon(current,game.seed,game.moves,seconds.current,points));}
   },[game,loaded,questEventsLoaded,statsLoaded]);
-  function startSolitaire(index:number,applyPreference=false,daily=false){
+  function startSolitaire(index:number,applyPreference=false,daily:Date|false=false){
     if(!modeUnlocked(ledger,index)){setMessage('Gennemfør fem kabaler for at låse Udfordring op');return;}
     stopVisualCue();const effectiveIndex=applyPreference&&index<2?(settings.drawPreference===3?1:0):index;
     const mode=solitaireModes[effectiveIndex];
     const drawCount=index===2?settings.drawPreference:mode.drawCount;
-    // The daily deal is always solvable and the same all day; other deals follow the setting.
-    const seed=daily?winnableSeed(dailySeedBase(),drawCount,mode.maxPasses):settings.winnable?winnableSeed(Date.now(),drawCount,mode.maxPasses):Date.now();
+    // A day's deal is normal difficulty and the same for everyone all day; other deals follow the setting.
+    const seed=daily?dealSeed(dailySeedBase(daily),'normal',drawCount,mode.maxPasses):dealSeed(Date.now(),settings.difficulty,drawCount,mode.maxPasses);
     seconds.current=0; // a restarted daily deal keeps its seed, so the seed effect would not reset the clock
     setGame(newGame(seed,drawCount,mode.maxPasses));setChosen(null);setMessage('');
   }
@@ -618,6 +640,10 @@ export default function App() {
     if (legalMoves(game).some(m => m.kind === kind)){trackQuest('move',`move-${game.seed}-${game.moves+1}`);setGame(applyMove(game,{kind}));setChosen(null);feedback('card');}
     else rejectMove(game.maxPasses!==null&&game.passes>=game.maxPasses&&game.waste.length?'Bunken kan ikke vendes flere gange':'Ingen flere kort at trække');
   }
+  function undoMove(){
+    if(!game.history.length)return;
+    stopVisualCue();setAssists({...assists,undos:assists.undos+1});setGame(undo(game));setChosen(null);
+  }
   function showHint(){
     if(autoRunning)return;stopVisualCue();
     const candidate=hint(game).move;
@@ -684,7 +710,7 @@ export default function App() {
           style={{width:gardenWidth,height:gardenHeight,transform:[{translateX:offset.x},{translateY:offset.y},{scale:zoom}]}}>
           {/* ponytail: chapters reuse the season paintings, mirrored and tinted; swap in real art per chapter when it exists */}
           <Image source={gardenIllustrations[gardenScene]} resizeMode="cover" style={{width:gardenWidth,height:gardenHeight,transform:[{scaleX:gardenChapter?-1:1}]}}/>
-          {gardenChapter>0&&<View pointerEvents="none" style={[StyleSheet.absoluteFill,{backgroundColor:gardenChapter===1?'#ffb84d2e':'#3a4fa03d'}]}/>}
+          {gardenChapter>0&&<View pointerEvents="none" style={[StyleSheet.absoluteFill,{backgroundColor:['','#ffb84d2e','#3a4fa03d','#c8641e2e','#ffe08a2e'][gardenChapter]}]}/>}
           {placed.filter(item=>(item.chapter??0)===gardenChapter).map(item=>{const art=decorations[item.kind].image;return <View key={item.id}
             style={{position:'absolute',left:gardenWidth*item.x-42,top:gardenHeight*item.y-42}}>
             <DraggableDecoration image={art} Art={decorations[item.kind].Art} name={decorations[item.kind].name} zoom={zoom}
@@ -695,9 +721,11 @@ export default function App() {
         </Pressable>
       </View>
       <View style={[styles.hud,landscape&&styles.landscapeHud]}>
-        <View style={styles.hudText}><Text style={styles.title}>{gardenChapters[gardenChapter].title}</Text><Text>Lysglimt ✨ {balance(ledger)}</Text><Text style={styles.tabText}>{balance(ledger)<5&&placed.length===0?'Vind kabaler for at optjene Lysglimt til haven':`Dekorationer: ${placed.length} · fra 5 ✨`}</Text></View>
+        <View style={styles.hudText}><Text style={styles.title}>{gardenChapters[gardenChapter].title}</Text><Text>Lysglimt ✨ {balance(ledger)}</Text><Text style={styles.tabText}>{balance(ledger)<10&&placed.length===0?'Vind kabaler for at optjene Lysglimt til haven':`Dekorationer: ${placed.length} · fra 10 ✨`}</Text></View>
       </View>
-      <View style={styles.chapterPicker}>{gardenChapters.map(chapter=>{const unlocked=unlockedChapter(ledger,chapter.id);return <Pressable key={chapter.id} disabled={!unlocked} style={({pressed})=>[styles.chapterChip,gardenChapter===chapter.id&&styles.chapterChipActive,!unlocked&&styles.chapterChipLocked,pressed&&styles.pressed]} onPress={()=>{setGardenChapter(chapter.id);setGardenTool(null);setMovingDecoration(null);setZoom(1);setOffset({x:0,y:0});}}><View pointerEvents="none" style={styles.gloss}/><Text style={[styles.chapterChipText,gardenChapter===chapter.id&&styles.activeText]}>{unlocked?chapter.title:`🔒 ${chapter.title} · ${chapter.requiredWins} sejre`}</Text></Pressable>;})}</View>
+      <View style={styles.chapterPicker}>{gardenChapters.map(chapter=>{const unlocked=unlockedChapter(ledger,chapter.id),open=chapterOpen(ledger,chapter.id,placed.some(item=>item.chapter===chapter.id));return <Pressable key={chapter.id} disabled={!unlocked} style={({pressed})=>[styles.chapterChip,gardenChapter===chapter.id&&styles.chapterChipActive,!open&&styles.chapterChipLocked,pressed&&styles.pressed]} onPress={()=>{
+        if(!open){openChapter(chapter.id,chapter.title,chapter.price);return;}
+        setGardenChapter(chapter.id);setGardenTool(null);setMovingDecoration(null);setZoom(1);setOffset({x:0,y:0});}}><View pointerEvents="none" style={styles.gloss}/><Text style={[styles.chapterChipText,gardenChapter===chapter.id&&styles.activeText]}>{open?chapter.title:unlocked?`🔓 ${chapter.title} · ${chapter.price} ✨`:`🔒 ${chapter.title} · ${chapter.requiredWins} sejre`}</Text></Pressable>;})}</View>
       <View style={[styles.miniLauncher,landscape&&styles.landscapeMiniLauncher]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Vis minispil" onPress={()=>setMiniMenuOpen(open=>!open)} style={styles.miniLauncherButton}>
           <Image source={tabs[2].icon} style={{width:38,height:38}} resizeMode="contain"/><Text style={styles.miniLauncherText}>Minispil {miniMenuOpen?'⌃':'⌄'}</Text>
@@ -741,11 +769,11 @@ export default function App() {
           style={[styles.decorButton,gardenTool===i&&styles.selected,special(i)&&!specialDecorationUnlocked(ledger,i)&&styles.lockedDecoration]} onPress={()=>{
             if(special(i)&&!specialDecorationUnlocked(ledger,i)){setMessage(i===3?'Skovven låses op med milepælen "5 kabalesejre" under Opgaver':'Vinterven låses op med milepælen "En blomstrende have · 10" under Opgaver');return;}
             setGardenTool(i);setMovingDecoration(null);}}
-          accessibilityLabel={`Vælg ${d.name}`}>{d.Art?<d.Art width={52} height={52}/>:<Image source={d.image} resizeMode="contain" style={{width:52,height:52}}/>}<Text style={styles.tabText}>{special(i)&&!specialDecorationUnlocked(ledger,i)?'🔒 ':''}{d.name}{d.price?` · ${d.price} ✨`:''}</Text></Pressable>)}</ScrollView>
+          accessibilityLabel={`Vælg ${d.name}`}>{d.Art?<d.Art width={52} height={52}/>:<Image source={d.image} resizeMode="contain" style={{width:52,height:52}}/>}<Text style={styles.tabText}>{special(i)&&!specialDecorationUnlocked(ledger,i)?'🔒 ':''}{d.name}{d.price?` · ${decorationPrice(d.price,placed.filter(item=>item.kind===i).length)} ✨`:''}</Text></Pressable>)}</ScrollView>
         </>}
       </View>
     </View> : screen === 'cards' ? <View style={{flex:1}}><ImageBackground source={solitaireTable} resizeMode="cover" style={StyleSheet.absoluteFill}/><ScrollView key={landscape?'cards-landscape':'cards-portrait'} style={styles.board} contentContainerStyle={[styles.boardContent,landscape&&styles.landscapeBoardContent]}>
-      <Text style={[styles.boardTitle,landscape&&styles.landscapeBoardTitle]}>{daily?'Dagens kabale':solitaireModes[activeModeIndex(game.drawCount,game.maxPasses)].title}</Text><Text style={styles.boardMeta}>Flytninger: {game.moves}{settings.showClock?` · ⏱ ${clock(seconds.current)} · Point ${score(game)}`:''} · Lysglimt ✨ {balance(ledger)}{game.maxPasses!==null?` · Vendinger tilbage: ${Math.max(0,game.maxPasses-game.passes)}`:''}</Text>
+      <Text style={[styles.boardTitle,landscape&&styles.landscapeBoardTitle]}>{daily?`Dagens kabale${dayLabel}`:solitaireModes[activeModeIndex(game.drawCount,game.maxPasses)].title}</Text><Text style={styles.boardMeta}>Flytninger: {game.moves}{settings.showClock?` · ⏱ ${clock(seconds.current)} · Point ${points}`:''} · Lysglimt ✨ {balance(ledger)}{game.maxPasses!==null?` · Vendinger tilbage: ${Math.max(0,game.maxPasses-game.passes)}`:''}</Text>
       <View style={[styles.piles,{minHeight:tableauHeight,flexGrow:landscape?0:1},landscape&&styles.landscapePiles]}>{game.tableau.map((pile,index)=><Pressable ref={view=>{tableauTargets.current[index]=view;}} key={index} onPress={()=>move('tableau',index)}
         accessibilityLabel={`Kolonne ${index+1}`} style={{width:cardWidth,minHeight:tableauHeight,zIndex:draggingCard&&pile.some(c=>c.id===draggingCard)?100:0}}>
         {visibleTableauIndexes(pile,expandedColumn===index).map((at,visibleIndex)=>{const value=pile[at];return <View key={value.id} style={{marginTop:visibleIndex?-cardHeight+(expandedColumn===index?40:27):0,zIndex:draggingCard===value.id?999:visibleIndex,elevation:draggingCard===value.id?15:0}}>
@@ -759,8 +787,8 @@ export default function App() {
     </ScrollView>
     {won&&<Confetti width={width} height={height}/>}
     {stuck&&!autoRunning&&stuckSeen!==stuckKey&&<View style={styles.victory}><Text style={styles.victoryText}>Ingen oplagte træk</Text><Text style={styles.victorySubtitle}>Bunken er gennemset, og intet kort kan komme videre.</Text>
-      <View style={styles.settingRow}><CozyButton compact secondary label="Fortryd" onPress={()=>{stopVisualCue();setGame(undo(game));setChosen(null);}}/><CozyButton compact secondary label="Spil videre" onPress={()=>setStuckSeen(stuckKey)}/><CozyButton compact label="Nyt spil" onPress={()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true)}/></View></View>}
-    {won&&<Animated.View pointerEvents="box-none" style={[styles.victory,{opacity:victoryProgress,transform:[{scale:victoryProgress.interpolate({inputRange:[0,1],outputRange:[0.75,1]})}]}]}><Text style={styles.victoryStars}>✦ ✨ ✦</Text><Text style={styles.victoryText}>Tillykke!</Text><Text style={styles.victorySubtitle}>En vidunderlig kabale er fuldført</Text><Text style={styles.victorySubtitle}>{game.moves} flytninger{seconds.current?` · ${clock(seconds.current)}`:''} · {score(game)} point</Text><Text style={styles.victoryStars}>✨ +25 Lysglimt ✨</Text><CozyButton wide label="Nyt spil" onPress={()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true)}/></Animated.View>}
+      <View style={styles.settingRow}><CozyButton compact secondary label="Fortryd" onPress={()=>undoMove}/><CozyButton compact secondary label="Spil videre" onPress={()=>setStuckSeen(stuckKey)}/><CozyButton compact label="Nyt spil" onPress={()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true)}/></View></View>}
+    {won&&<Animated.View pointerEvents="box-none" style={[styles.victory,{opacity:victoryProgress,transform:[{scale:victoryProgress.interpolate({inputRange:[0,1],outputRange:[0.75,1]})}]}]}><Text style={styles.victoryStars}>✦ ✨ ✦</Text><Text style={styles.victoryText}>Tillykke!</Text><Text style={styles.victorySubtitle}>En vidunderlig kabale er fuldført</Text><Text style={styles.victorySubtitle}>{game.moves} flytninger{seconds.current?` · ${clock(seconds.current)}`:''} · {points} point</Text><Text style={styles.victoryStars}>✨ +{winAmount} Lysglimt ✨</Text><CozyButton wide label="Nyt spil" onPress={()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true)}/></Animated.View>}
     <View style={[styles.solitaireDock,landscape&&styles.landscapeDock]}>
       <View style={[styles.bottomControls,wideLandscapeDock&&styles.wideBottomControls]}>
       <View style={[styles.bottomPiles,wideLandscapeDock&&styles.wideBottomPiles]}>
@@ -786,8 +814,8 @@ export default function App() {
       </View>
       <View style={[styles.compactActions,wideLandscapeDock&&styles.wideCompactActions]}>
         {[
-          {icon:'↶',label:'Fortryd',disabled:autoRunning||game.history.length===0,onPress:()=>{stopVisualCue();setGame(undo(game));setChosen(null);}},
-          {icon:'✧',label:'Tip',disabled:autoRunning,onPress:showHint},
+          {icon:'↶',label:'Fortryd',disabled:autoRunning||game.history.length===0,onPress:()=>undoMove},
+          {icon:'✧',label:'Tip',disabled:autoRunning,onPress:()=>{if(hint(game).move)setAssists({...assists,hints:assists.hints+1});showHint();}},
           {icon:'⇧',label:'Auto-tøm',disabled:!settings.autoMove||!canAutoFinish(game)||autoRunning,onPress:()=>{void playFinish();}},
           {icon:'↻',label:'Nyt spil',disabled:autoRunning,onPress:()=>confirmNewGame(()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true))},
         ].map(action=><Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} accessibilityHint={action.label==='Fortryd'&&game.history.length===0?'Tilgængelig efter dit første træk':action.label==='Auto-tøm'&&!canAutoFinish(game)?'Tilgængelig når resten af kabalen kan afsluttes automatisk':undefined} accessibilityState={{disabled:action.disabled}} disabled={action.disabled} onPress={action.onPress}
@@ -799,7 +827,7 @@ export default function App() {
         <Text numberOfLines={1} style={[styles.boardInfo,landscape&&styles.landscapeInfo]}>{message}</Text>
       </Animated.View>}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.modePicker}>
-        <Pressable accessibilityRole="button" accessibilityState={{selected:daily}} disabled={autoRunning} style={({pressed})=>[styles.modeButton,daily&&styles.modeButtonActive,pressed&&styles.pressed]} onPress={()=>confirmNewGame(()=>startSolitaire(0,true,true))}>
+        <Pressable accessibilityRole="button" accessibilityState={{selected:daily}} disabled={autoRunning} style={({pressed})=>[styles.modeButton,daily&&styles.modeButtonActive,pressed&&styles.pressed]} onPress={()=>confirmNewGame(()=>startSolitaire(0,true,new Date()))}>
           <View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,daily&&styles.activeText]}>📅 Dagens kabale</Text>
           <Text style={[styles.modeSmall,daily&&styles.activeText]}>{stats.dailyWins.includes(today)?'✓ Løst i dag':'Ny hver dag'}</Text>
         </Pressable>
@@ -867,8 +895,9 @@ export default function App() {
           <CozyButton compact label={settings.sound?'✓ Lyd':'Lyd fra'} secondary={!settings.sound} onPress={()=>setSettings(current=>({...current,sound:!current.sound}))}/>
           <CozyButton compact label={settings.haptics?'✓ Vibration':'Vibration fra'} secondary={!settings.haptics} onPress={()=>setSettings(current=>({...current,haptics:!current.haptics}))}/>
         </View>
-        <Text style={styles.panelCaption}>Kun kabaler, der kan løses (gælder fra næste nye spil)</Text>
-        <CozyButton wide label={settings.winnable?'✓ Kun løsbare spil':'Alle spil'} secondary={!settings.winnable} onPress={()=>setSettings(current=>({...current,winnable:!current.winnable}))}/>
+        <Text style={styles.panelCaption}>Sværhedsgrad (gælder fra næste nye spil). Alle spil kan løses.</Text>
+        <View style={styles.settingRow}>{([{id:'easy',label:'Let'},{id:'normal',label:'Normal'},{id:'hard',label:'Svær'}] as const).map(option=><CozyButton key={option.id} compact label={option.label} secondary={settings.difficulty!==option.id} onPress={()=>setSettings(current=>({...current,difficulty:option.id}))}/>)}</View>
+        <Text style={styles.info}>Let: kan vindes uden planlægning (+15 ✨). Normal: blandet. Svær: kræver planlægning (+30 ✨).</Text>
         <Text style={styles.panelCaption}>Vis tid og point under spillet</Text>
         <CozyButton wide label={settings.showClock?'✓ Vises':'Skjult'} secondary={!settings.showClock} onPress={()=>setSettings(current=>({...current,showClock:!current.showClock}))}/>
         <Text style={styles.panelCaption}>Trækhjælp (diskret pulsering og flyvende kort)</Text>
@@ -896,13 +925,16 @@ export default function App() {
           const key=(day:number)=>String(year*10000+(month+1)*100+day);
           return <><View style={styles.quest}><View style={styles.questInner}><Text style={styles.questTitle}>Kabale</Text>
             <View style={styles.statGrid}>{[['Spillet',stats.played],['Vundet',stats.won],['Vinderandel',stats.played?`${Math.round(stats.won/stats.played*100)} %`:'–'],
-              ['Sejre i træk',stats.streak],['Bedste række',stats.bestStreak],['Bedste tid',stats.bestSeconds===null?'–':clock(stats.bestSeconds)],['Færrest træk',stats.bestMoves??'–']].map(([label,value])=>
+              ['Sejre i træk',stats.streak],['Bedste række',stats.bestStreak],['Bedste tid',stats.bestSeconds===null?'–':clock(stats.bestSeconds)],['Færrest træk',stats.bestMoves??'–'],['Bedste score',stats.bestScore??'–']].map(([label,value])=>
               <View key={label} style={styles.statCell}><Text style={styles.statValue}>{value}</Text><Text style={styles.info}>{label}</Text></View>)}</View></View></View>
           <View style={styles.quest}><View style={styles.questInner}><Text style={styles.questTitle}>📅 Dagens kabale · {now.toLocaleDateString('da-DK',{month:'long'})}</Text>
             <View style={styles.statGrid}>{Array.from({length:lead+days},(_,i)=>{const day=i-lead+1,solved=day>0&&stats.dailyWins.includes(key(day));
-              return <View key={i} style={[styles.dayCell,solved&&styles.daySolved,day===now.getDate()&&styles.dayToday]}>{day>0&&<Text style={styles.modeText}>{solved?'✓':day}</Text>}</View>;})}</View>
-            <Text style={styles.info}>{stats.dailyWins.length} dage løst i alt</Text>
-            <CozyButton wide label={stats.dailyWins.includes(today)?'Spil dagens kabale igen':'Spil dagens kabale'} onPress={()=>confirmNewGame(()=>{startSolitaire(0,true,true);setScreen('cards');})}/></View></View></>;
+              return <Pressable key={i} disabled={day<1||day>now.getDate()} accessibilityRole="button" accessibilityLabel={`Spil kabalen fra ${day}.`}
+                onPress={()=>confirmNewGame(()=>{startSolitaire(0,true,new Date(year,month,day));setScreen('cards');})}
+                style={({pressed})=>[styles.dayCell,solved&&styles.daySolved,day===now.getDate()&&styles.dayToday,pressed&&styles.pressed]}>{day>0&&<Text style={styles.modeText}>{solved?'✓':day}</Text>}</Pressable>;})}</View>
+            <Text style={styles.info}>{stats.dailyWins.length} dage løst i alt · {dailyStreak(stats.dailyWins,today)-(stats.dailyWins.includes(today)?0:1)} dage i træk · tryk på en tidligere dag for at spille den</Text>
+            <Text style={styles.info}>Dagens kabale giver +10 ✨ ekstra pr. dag i træk (op til +50)</Text>
+            <CozyButton wide label={stats.dailyWins.includes(today)?'Spil dagens kabale igen':'Spil dagens kabale'} onPress={()=>confirmNewGame(()=>{startSolitaire(0,true,new Date());setScreen('cards');})}/></View></View></>;
         })()}
       </ScrollView></ImageBackground>}
     {screen==='mini'&&miniKind==='hidden'&&<View style={styles.hiddenFullscreen}>
