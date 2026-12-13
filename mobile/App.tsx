@@ -50,6 +50,12 @@ import FlowerCart from '../assets/v3/decorations/flower-cart.svg';
 import Lantern from '../assets/v3/decorations/lantern.svg';
 import Trellis from '../assets/v3/decorations/trellis.svg';
 import WateringCan from '../assets/v3/decorations/watering-can.svg';
+import AppleTree from '../assets/v3/decorations/apple-tree.svg';
+import Pond from '../assets/v3/decorations/pond.svg';
+import Swing from '../assets/v3/decorations/swing.svg';
+import Windmill from '../assets/v3/decorations/windmill.svg';
+import Greenhouse from '../assets/v3/decorations/greenhouse.svg';
+import Gazebo from '../assets/v3/decorations/gazebo.svg';
 
 type Screen = 'garden' | 'cards' | 'mini' | 'quests' | 'settings';
 type Source = {kind:'waste' | 'tableau' | 'foundation'; from:number; at:number};
@@ -80,6 +86,12 @@ const decorations:{name:string;price:number;image?:ImageSourcePropType;Art?:Reac
   {name:'Vandkande',price:10,Art:WateringCan},
   {name:'Blomstervogn',price:15,Art:FlowerCart},
   {name:'Espalier',price:15,Art:Trellis},
+  {name:'Æbletræ',price:60,Art:AppleTree},
+  {name:'Havedam',price:80,Art:Pond},
+  {name:'Havegynge',price:100,Art:Swing},
+  {name:'Vindmølle',price:120,Art:Windmill},
+  {name:'Drivhus',price:150,Art:Greenhouse},
+  {name:'Pavillon',price:200,Art:Gazebo},
 ];
 const special=(kind:number):kind is 3|4=>kind===3||kind===4;
 const shopBacks=[{id:'botanical',label:'Botanik'},{id:'woodland',label:'Skov'},{id:'stars',label:'Stjerner'}] as const;
