@@ -10,11 +10,13 @@ const sources={
   win:require('../assets/sounds/win.wav'),
 };
 export type FeedbackName=keyof typeof sources;
-const buzz:Record<FeedbackName,number|number[]>={card:8,foundation:14,error:[0,25,60,25],coin:18,win:[0,30,70,30,70,60]};
+// Android motors barely spin up below ~30 ms, so shorter buzzes are not felt on most phones.
+const buzz:Record<FeedbackName,number|number[]>={card:30,foundation:40,error:[0,40,60,40],coin:50,win:[0,60,80,60,80,120]};
 const players:Partial<Record<FeedbackName,AudioPlayer>>={};
 let enabled={sound:true,haptics:true};
-// Effects mix with the player's own music and stay quiet when the phone is on silent.
-void setAudioModeAsync({playsInSilentMode:false,interruptionMode:'mixWithOthers'}).catch(()=>{});
+// Effects mix with the player's own music. iOS respects the silent switch; on Android expo-audio
+// would mute everything unless the ringer is on "sound", but games there follow media volume.
+void setAudioModeAsync({playsInSilentMode:Platform.OS==='android',interruptionMode:'mixWithOthers'}).catch(()=>{});
 
 export function configureFeedback(next:{sound:boolean;haptics:boolean}){enabled=next;}
 
