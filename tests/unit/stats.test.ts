@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {emptyStats,gameStarted,gameWon,validateStats,dailySeedBase,dailyKey} from '../../src/domain/stats/stats.ts';
+import {emptyStats,gameStarted,gameWon,validateStats,dailySeedBase,dailyKey,dailyStreak,finalScore} from '../../src/domain/stats/stats.ts';
+import {achievements} from '../../src/domain/stats/achievements.ts';
+import {gardenLevel} from '../../src/domain/garden/level.ts';
+import {dealSeed,isEasyDeal,isSolvableDeal} from '../../src/domain/solitaire/klondike.ts';
 import {newGame,applyMove,isWon,isStuck,greedySolve,winnableSeed,score,legalMoves} from '../../src/domain/solitaire/klondike.ts';
 
 test('stats count each game once and track streaks, records and daily wins',()=>{
@@ -54,4 +57,27 @@ test('replaying a won deal after another game counts as a new attempt',()=>{
   s=gameStarted(s,5);
   s=gameWon(gameStarted(s,20261212001),20261212001,80,50);
   assert.deepEqual([s.played,s.won,s.streak,s.dailyWins.length],[3,2,1,1]);
+});
+
+test('score, daily streak, achievements and garden level',()=>{
+  assert.equal(finalScore(625,15,100,true),625-15+400);
+  assert.equal(finalScore(100,500,100,false),0);
+  const today=new Date(2026,11,13);
+  assert.equal(dailyStreak(['20261211','20261212','20261213'],today),3);
+  assert.equal(dailyStreak(['20261211','20261212'],today),2); // today still open
+  assert.equal(dailyStreak(['20261210'],today),0);
+  const s=gameWon(emptyStats(),5,100,200,825);
+  assert.equal(s.bestScore,825);
+  assert.deepEqual(achievements.filter(a=>a.done(s)).map(a=>a.id),['win-1','time-300','moves-120','score-700']);
+  assert.equal(new Set(achievements.map(a=>a.id)).size,achievements.length);
+  const {penalty,bestScore,freecellWon,...old}=emptyStats();
+  assert.equal(validateStats(old).freecellWon,0); // files from before these fields still load
+  assert.deepEqual(gardenLevel(0),{level:1,name:'Bar jord',next:10});
+  assert.equal(gardenLevel(5000).next,null);
+});
+test('difficulty picks deals of the right kind',()=>{
+  const easy=dealSeed(1e12,'easy',1,null),hard=dealSeed(1e12,'hard',1,null);
+  assert.ok(isEasyDeal(easy,1,null));
+  assert.ok(!isEasyDeal(hard,1,null)&&isSolvableDeal(hard,1,null));
+  assert.equal(dealSeed(1e12,'random',1,null),1e12);
 });

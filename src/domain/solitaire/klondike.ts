@@ -143,7 +143,7 @@ export function isStuck(state: State): boolean {
 
 /** Plays one deal with a simple greedy strategy. Returns its moves if it wins, else null.
  * A win proves the deal is solvable; a loss proves nothing. */
-export function greedySolve(seed: number, drawCount: 1 | 3 = 1, maxPasses: number | null = null): Move[] | null {
+export function greedySolve(seed: number, drawCount: 1 | 3 = 1, maxPasses: number | null = null, random?: () => number): Move[] | null {
   const s = newGame(seed, drawCount, maxPasses); // private copy, mutated in place for speed
   const played: Move[] = [];
   let progress = true;
@@ -160,7 +160,10 @@ export function greedySolve(seed: number, drawCount: 1 | 3 = 1, maxPasses: numbe
       const index = s.foundations.findIndex(pile => canFoundation(waste, pile, s.foundations));
       if (index >= 0) move = {kind: 'waste', to: 'foundation', index};
     }
-    for (let from = 0; from < 7 && !move; from++) {
+    // With `random` the player varies: it starts at another column and sometimes holds a run back.
+    const first = random ? Math.floor(random() * 7) : 0, hold = !!random && random() < 0.2;
+    for (let k = 0; k < 7 && !move && !hold; k++) {
+      const from = (first + k) % 7;
       const at = s.tableau[from].findIndex(card => card.up); if (at < 0) continue;
       const card = s.tableau[from][at];
       if (at === 0 && card.rank === 13) continue; // a king on the bottom gains nothing by moving
@@ -194,6 +197,29 @@ export function greedySolve(seed: number, drawCount: 1 | 3 = 1, maxPasses: numbe
 export function winnableSeed(start: number, drawCount: 1 | 3 = 1, maxPasses: number | null = null, tries = 400): number {
   for (let i = 0; i < tries; i++) if (greedySolve(start + i, drawCount, maxPasses)) return start + i;
   return start;
+}
+
+export type Difficulty = 'easy' | 'normal' | 'hard' | 'random';
+/** A deal is easy when the plain greedy player wins it. */
+export const isEasyDeal = (seed: number, drawCount: 1 | 3, maxPasses: number | null) => !!greedySolve(seed, drawCount, maxPasses);
+/** Solvable, proved by the greedy player or one of 40 varied attempts. */
+export function isSolvableDeal(seed: number, drawCount: 1 | 3, maxPasses: number | null): boolean {
+  if (greedySolve(seed, drawCount, maxPasses)) return true;
+  const random = rng(seed ^ 0x5bd1e995);
+  for (let i = 0; i < 40; i++) if (greedySolve(seed, drawCount, maxPasses, random)) return true;
+  return false;
+}
+/** First seed at or after `start` that fits the difficulty: easy = the greedy player wins,
+ * normal = proved solvable, hard = solvable but the greedy player fails, random = no check.
+ * ponytail: "hard" is "not obvious", not a measured difficulty; grade by solution length if players ask for more. */
+export function dealSeed(start: number, difficulty: Difficulty, drawCount: 1 | 3 = 1, maxPasses: number | null = null, tries = 300): number {
+  if (difficulty === 'random') return start;
+  for (let i = 0; i < tries; i++) {
+    const seed = start + i, easy = isEasyDeal(seed, drawCount, maxPasses);
+    if (difficulty === 'easy' ? easy : difficulty === 'normal' ? easy || isSolvableDeal(seed, drawCount, maxPasses)
+      : !easy && isSolvableDeal(seed, drawCount, maxPasses)) return seed;
+  }
+  return winnableSeed(start, drawCount, maxPasses);
 }
 
 /** Ten points per card on the foundations, five per turned tableau card. */
