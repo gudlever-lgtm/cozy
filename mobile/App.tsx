@@ -1,7 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import type {ImageSourcePropType} from 'react-native';
 import type {SvgProps} from 'react-native-svg';
-import {Alert, Animated, BackHandler, Easing, Image, ImageBackground, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
+import {Alert, Animated, AppState, BackHandler, Easing, Image, ImageBackground, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View} from 'react-native';
 import {StatusBar} from 'expo-status-bar';
 import {quarantine} from './src/quarantine';
 import {applyMove, canAutoFinish, dealIsEasy, dealSeed, hint, isStuck, isWon, legalMoves, newGame, score, undo} from '../src/domain/solitaire/klondike';
@@ -39,7 +39,10 @@ import {HiddenProp} from './src/HiddenProp';
 import {dailyKey,dailySeedBase,dailyStreak,emptyStats,gameStarted,gameWon} from '../src/domain/stats/stats';
 import type {Stats} from '../src/domain/stats/stats';
 import {readStats,writeStats} from './src/nativeStats';
-import {configureFeedback,feedback} from './src/feedback';
+import {configureFeedback,feedback,setAmbient} from './src/feedback';
+import {setDailyReminder} from './src/reminder';
+import {achievements} from '../src/domain/stats/achievements';
+import {gardenLevel} from '../src/domain/garden/level';
 import {Confetti} from './src/Confetti';
 import {Intro} from './src/Intro';
 import {FreeCellBoard} from './src/FreeCellBoard';
@@ -56,6 +59,12 @@ import FlowerCart from '../assets/v3/decorations/flower-cart.svg';
 import Lantern from '../assets/v3/decorations/lantern.svg';
 import Trellis from '../assets/v3/decorations/trellis.svg';
 import WateringCan from '../assets/v3/decorations/watering-can.svg';
+import AppleTree from '../assets/v3/decorations/apple-tree.svg';
+import Pond from '../assets/v3/decorations/pond.svg';
+import Swing from '../assets/v3/decorations/swing.svg';
+import Windmill from '../assets/v3/decorations/windmill.svg';
+import Greenhouse from '../assets/v3/decorations/greenhouse.svg';
+import Gazebo from '../assets/v3/decorations/gazebo.svg';
 
 type Screen = 'garden' | 'cards' | 'mini' | 'quests' | 'settings';
 type Source = {kind:'waste' | 'tableau' | 'foundation'; from:number; at:number};
@@ -89,9 +98,17 @@ const decorations:{name:string;price:number;image?:ImageSourcePropType;Art?:Reac
   {name:'Espalier',price:30,Art:Trellis},
   {name:'Kaninen',price:150,image:require('./assets/illustrations/memory-animal-2.webp')},
   {name:'Uglen',price:250,image:require('./assets/illustrations/memory-animal-3.webp')},
+  {name:'Æbletræ',price:60,Art:AppleTree},
+  {name:'Havedam',price:80,Art:Pond},
+  {name:'Havegynge',price:100,Art:Swing},
+  {name:'Vindmølle',price:120,Art:Windmill},
+  {name:'Drivhus',price:180,Art:Greenhouse},
+  {name:'Pavillon',price:300,Art:Gazebo},
 ];
 const special=(kind:number):kind is 3|4=>kind===3||kind===4;
 const shopBacks=[{id:'botanical',label:'Botanik'},{id:'woodland',label:'Skov'},{id:'stars',label:'Stjerner'}] as const;
+const tables=[{id:'green',label:'Grøn',tint:null},{id:'blue',label:'Blå',tint:'#1b4f9a70'},{id:'burgundy',label:'Bordeaux',tint:'#8a1f3a70'},{id:'plum',label:'Blomme',tint:'#5a2a8a70'}] as const;
+const TABLE_PRICE=150;
 const clock=(seconds:number)=>`${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
 const gardenIllustrations={
   spring:require('./assets/illustrations/garden-spring.webp'),
@@ -317,6 +334,10 @@ export default function App() {
   const setAssists=setAssistState;
   const points=pat?scorePatience(pat,assists.undos,assists.hints):freecellActive?freeCell.score(freecell,assists.undos,assists.hints):score(game,assists.undos,assists.hints);
   const today=String(dailySeedBase()/1000);
+  // The garden grows with what stands in it: base prices summed, milestone gifts count 20.
+  const gardenValue=placed.reduce((sum,item)=>sum+(decorations[item.kind].price||20),0);
+  const garden=gardenLevel(gardenValue);
+  const tableTint=tables.find(t=>t.id===settings.table)?.tint;
   const daily=!klondikeOff&&dailyKey(game.seed)!==null;
   const dayLabel=daily&&dailyKey(game.seed)!==today?` · ${Number(dailyKey(game.seed)!.slice(6))}/${Number(dailyKey(game.seed)!.slice(4,6))}`:'';
   const winAmount=useMemo(()=>!won?0:pat?winReward(solvePatience(pat.variant,pat.seed)===52):freecellActive?winReward(false):winReward(dealIsEasy(game.seed,game.drawCount,game.maxPasses))+(dailyKey(game.seed)===today?dailyStreakBonus(dailyStreak(stats.dailyWins,today)):0),[won,pat?.variant,freecellActive,game.seed,game.drawCount,game.maxPasses,today]);
@@ -492,6 +513,21 @@ export default function App() {
     const timer=setInterval(()=>{seconds.current++;if(settings.showClock)setClockTick(tick=>tick+1);},1000);
     return ()=>clearInterval(timer);
   },[clockRunning,settings.showClock]);
+  // Background loop: only while the app is in front.
+  useEffect(()=>{
+    if(!settingsLoaded)return;
+    setAmbient(settings.music&&AppState.currentState==='active');
+    const subscription=AppState.addEventListener('change',state=>setAmbient(settings.music&&state==='active'));
+    return ()=>subscription.remove();
+  },[settings.music,settingsLoaded]);
+  // Each achievement pays out once; the ledger id makes a repeat harmless.
+  useEffect(()=>{
+    if(!loaded||!statsLoaded)return;
+    const earned=achievements.filter(a=>a.done(stats)&&!ledger.entries.some(entry=>entry.id===`achievement-${a.id}`));
+    if(!earned.length)return;
+    setLedger(previous=>earned.reduce((next,a)=>record(next,{id:`achievement-${a.id}`,type:'earn',amount:a.reward,reason:`Præstation: ${a.title}`}),previous));
+    setMessage(`🏆 ${earned.map(a=>a.title).join(', ')} · +${earned.reduce((sum,a)=>sum+a.reward,0)} Lysglimt`);
+  },[stats,ledger,loaded,statsLoaded]);
   useEffect(()=>{
     if(settingsLoaded&&!settingsSaveBlocked)writeSettings(settings).catch(()=>setMessage('Indstillinger kunne ikke gemmes.'));
   },[settings,settingsLoaded,settingsSaveBlocked]);
@@ -829,7 +865,7 @@ export default function App() {
         </Pressable>
       </View>
       <View style={[styles.hud,landscape&&styles.landscapeHud]}>
-        <View style={styles.hudText}><Text style={styles.title}>{gardenChapters[gardenChapter].title}</Text><Text>Lysglimt ✨ {balance(ledger)}</Text><Text style={styles.tabText}>{balance(ledger)<10&&placed.length===0?'Vind kabaler for at optjene Lysglimt til haven':`Dekorationer: ${placed.length} · fra 10 ✨`}</Text></View>
+        <View style={styles.hudText}><Text style={styles.title}>{gardenChapters[gardenChapter].title}</Text><Text>Lysglimt ✨ {balance(ledger)}</Text><Text style={styles.tabText}>{balance(ledger)<10&&placed.length===0?'Vind kabaler for at optjene Lysglimt til haven':`Niveau ${garden.level} · ${garden.name}${garden.next?` · ${gardenValue}/${garden.next}`:''}`}</Text></View>
       </View>
       <View style={styles.chapterPicker}>{gardenChapters.map(chapter=>{const unlocked=unlockedChapter(ledger,chapter.id),open=chapterOpen(ledger,chapter.id,placed.some(item=>item.chapter===chapter.id));return <Pressable key={chapter.id} disabled={!unlocked} style={({pressed})=>[styles.chapterChip,gardenChapter===chapter.id&&styles.chapterChipActive,!open&&styles.chapterChipLocked,pressed&&styles.pressed]} onPress={()=>{
         if(!open){openChapter(chapter.id,chapter.title,chapter.price);return;}
@@ -880,7 +916,7 @@ export default function App() {
           accessibilityLabel={`Vælg ${d.name}`}>{d.Art?<d.Art width={52} height={52}/>:<Image source={d.image} resizeMode="contain" style={{width:52,height:52}}/>}<Text style={styles.tabText}>{special(i)&&!specialDecorationUnlocked(ledger,i)?'🔒 ':''}{d.name}{d.price?` · ${decorationPrice(d.price,placed.filter(item=>item.kind===i).length)} ✨`:''}</Text></Pressable>)}</ScrollView>
         </>}
       </View>
-    </View> : screen === 'cards' ? <View style={{flex:1}}><ImageBackground source={solitaireTable} resizeMode="cover" style={StyleSheet.absoluteFill}/><ScrollView key={landscape?'cards-landscape':'cards-portrait'} style={styles.board} contentContainerStyle={[styles.boardContent,landscape&&styles.landscapeBoardContent]}>
+    </View> : screen === 'cards' ? <View style={{flex:1}}><ImageBackground source={solitaireTable} resizeMode="cover" style={StyleSheet.absoluteFill}/>{tableTint&&<View pointerEvents="none" style={[StyleSheet.absoluteFill,{backgroundColor:tableTint}]}/>}<ScrollView key={landscape?'cards-landscape':'cards-portrait'} style={styles.board} contentContainerStyle={[styles.boardContent,landscape&&styles.landscapeBoardContent]}>
       <Text style={[styles.boardTitle,landscape&&styles.landscapeBoardTitle]}>{pat?variants[pat.variant].title:freecellActive?'FreeCell':daily?`Dagens kabale${dayLabel}`:solitaireModes[activeModeIndex(game.drawCount,game.maxPasses)].title}</Text><Text style={styles.boardMeta}>Flytninger: {play.moves}{settings.showClock?` · ⏱ ${clock(seconds.current)} · Point ${points}`:''} · Lysglimt ✨ {balance(ledger)}{!klondikeOff&&game.maxPasses!==null?` · Vendinger tilbage: ${Math.max(0,game.maxPasses-game.passes)}`:''}</Text>
       {pat?<PatienceBoard game={pat} width={boardWidth-12} height={Math.max(260,height-insets.top-navBottom-300)} cardStyle={settings.cardStyle} back={settings.cardBack}
         doubleTap={settings.autoMove&&settings.doubleTap} hintMove={patienceHint} onMove={playPatience} onReject={rejectMove}/>:
@@ -1023,6 +1059,23 @@ export default function App() {
           <CozyButton compact label={settings.sound?'✓ Lyd':'Lyd fra'} secondary={!settings.sound} onPress={()=>setSettings(current=>({...current,sound:!current.sound}))}/>
           <CozyButton compact label={settings.haptics?'✓ Vibration':'Vibration fra'} secondary={!settings.haptics} onPress={()=>setSettings(current=>({...current,haptics:!current.haptics}))}/>
         </View>
+        <View style={styles.settingRow}>
+          <CozyButton compact label={settings.music?'✓ Musik':'Musik fra'} secondary={!settings.music} onPress={()=>setSettings(current=>({...current,music:!current.music}))}/>
+          <CozyButton compact label={settings.reminder?'✓ Påmind':'Påmind fra'} secondary={!settings.reminder} onPress={()=>{
+            const on=!settings.reminder;
+            setDailyReminder(on).then(active=>{setSettings(current=>({...current,reminder:active}));if(on&&!active)setMessage('Påmindelser er ikke tilladt på denne enhed');})
+              .catch(()=>setMessage('Påmindelsen kunne ikke sættes'));
+          }}/>
+        </View>
+        <Text style={styles.panelCaption}>Påmind sender en besked kl. 18 om dagens kabale</Text>
+        <Text style={styles.panelCaption}>Bordfarve</Text>
+        <View style={styles.settingRow}>{tables.map(option=>{const owned=option.id==='green'||ledger.entries.some(entry=>entry.id===`shop-table-${option.id}`);return <Pressable key={option.id} accessibilityRole="button" accessibilityLabel={`Bordfarve ${option.label}`} onPress={()=>{
+          const use=()=>setSettings(current=>({...current,table:option.id}));
+          if(owned){use();return;}
+          if(balance(ledger)<TABLE_PRICE){setMessage(`${option.label} koster ${TABLE_PRICE} Lysglimt`);return;}
+          const buy=()=>{setLedger(previous=>record(previous,{id:`shop-table-${option.id}`,type:'spend',amount:TABLE_PRICE,reason:'Bordfarve'}));use();feedback('coin');};
+          if(Platform.OS==='web')buy();else Alert.alert(`Køb ${option.label}?`,`Prisen er ${TABLE_PRICE} Lysglimt.`,[{text:'Fortryd',style:'cancel'},{text:'Køb',onPress:buy}]);
+        }} style={[styles.backChoice,settings.table===option.id&&styles.backChoiceActive]}><View style={{width:46,height:46,borderRadius:10,overflow:'hidden',backgroundColor:'#2f6b3f'}}>{option.tint&&<View style={[StyleSheet.absoluteFill,{backgroundColor:option.tint.slice(0,7)}]}/>}</View><Text style={styles.modeText}>{owned?option.label:`${TABLE_PRICE} ✨`}</Text></Pressable>;})}</View>
         <Text style={styles.panelCaption}>Sværhedsgrad (gælder fra næste nye spil). Alle spil kan løses.</Text>
         <View style={styles.settingRow}>{([{id:'easy',label:'Let'},{id:'normal',label:'Normal'},{id:'hard',label:'Svær'}] as const).map(option=><CozyButton key={option.id} compact label={option.label} secondary={settings.difficulty!==option.id} onPress={()=>setSettings(current=>({...current,difficulty:option.id}))}/>)}</View>
         <Text style={styles.info}>Let: kan vindes uden planlægning (+15 ✨). Normal: blandet. Svær: kræver planlægning (+30 ✨).</Text>
@@ -1062,7 +1115,9 @@ export default function App() {
                 style={({pressed})=>[styles.dayCell,solved&&styles.daySolved,day===now.getDate()&&styles.dayToday,pressed&&styles.pressed]}>{day>0&&<Text style={styles.modeText}>{solved?'✓':day}</Text>}</Pressable>;})}</View>
             <Text style={styles.info}>{stats.dailyWins.length} dage løst i alt · {dailyStreak(stats.dailyWins,today)-(stats.dailyWins.includes(today)?0:1)} dage i træk · tryk på en tidligere dag for at spille den</Text>
             <Text style={styles.info}>Dagens kabale giver +10 ✨ ekstra pr. dag i træk (op til +50)</Text>
-            <CozyButton wide label={stats.dailyWins.includes(today)?'Spil dagens kabale igen':'Spil dagens kabale'} onPress={()=>confirmNewGame(()=>{startSolitaire(0,true,new Date());setScreen('cards');})}/></View></View></>;
+            <CozyButton wide label={stats.dailyWins.includes(today)?'Spil dagens kabale igen':'Spil dagens kabale'} onPress={()=>confirmNewGame(()=>{startSolitaire(0,true,new Date());setScreen('cards');})}/></View></View>
+          <View style={styles.quest}><View style={styles.questInner}><Text style={styles.questTitle}>🏆 Præstationer · {achievements.filter(a=>a.done(stats)).length}/{achievements.length}</Text>
+            {achievements.map(a=>{const done=a.done(stats);return <View key={a.id} style={[styles.achievement,!done&&{opacity:0.55}]}><Text style={styles.modeText}>{done?'✓':'○'} {a.title} · +{a.reward} ✨</Text><Text style={styles.info}>{a.description}</Text></View>;})}</View></View></>;
         })()}
       </ScrollView></ImageBackground>}
     {screen==='mini'&&miniKind==='hidden'&&<View style={styles.hiddenFullscreen}>
@@ -1216,6 +1271,7 @@ const styles=StyleSheet.create({
   statGrid:{flexDirection:'row',flexWrap:'wrap',justifyContent:'flex-start',width:'100%',marginVertical:8},
   statCell:{width:'33.3%',alignItems:'center',paddingVertical:6},statValue:{fontSize:20,fontWeight:'900',color:'#1c5663'},
   dayCell:{width:'14.28%',height:34,alignItems:'center',justifyContent:'center',borderRadius:17},
+  achievement:{width:'100%',paddingVertical:5,borderTopWidth:1,borderTopColor:'#e8cf9a'},
   daySolved:{backgroundColor:'#bfe3b4'},dayToday:{borderWidth:2,borderColor:'#d79a32'},
   backChoice:{alignItems:'center',padding:5,borderRadius:12,borderWidth:2,borderColor:'#ddbf83',backgroundColor:'#fff2d3'},
   backChoiceActive:{borderColor:'#f0b22e',backgroundColor:'#d9efff',borderWidth:3},

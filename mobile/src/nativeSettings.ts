@@ -7,10 +7,12 @@ export type AnimationSpeed='calm'|'normal'|'fast';
 export type Difficulty='easy'|'normal'|'hard';
 export type CozySettings={season:Season;cardStyle:CardStyle;doubleTap:boolean;drawPreference:1|3;
   cardSize:CardSize;cardBack:CardBackStyle;autoHints:boolean;animationSpeed:AnimationSpeed;autoMove:boolean;
-  sound:boolean;haptics:boolean;showClock:boolean;difficulty:Difficulty;introSeen:boolean};
+  sound:boolean;haptics:boolean;showClock:boolean;difficulty:Difficulty;introSeen:boolean;
+  music:boolean;reminder:boolean;table:TableStyle};
+export type TableStyle='green'|'blue'|'burgundy'|'plum';
 export const defaultSettings:CozySettings={season:'auto',cardStyle:'illustrated',doubleTap:true,drawPreference:3,
   cardSize:'normal',cardBack:'floral',autoHints:false,animationSpeed:'normal',autoMove:true,
-  sound:true,haptics:true,showClock:false,difficulty:'normal',introSeen:false};
+  sound:true,haptics:true,showClock:false,difficulty:'normal',introSeen:false,music:true,reminder:false,table:'green'};
 const valid=['auto','spring','summer','autumn','winter'];
 const active=()=>new File(Paths.document,'cozy-v3-settings.json');
 const pending=()=>new File(Paths.document,'cozy-v3-settings.pending.json');
@@ -41,8 +43,11 @@ export function validateSettings(data:unknown):CozySettings{
   if(value.version===4&&typeof value.winnable!=='boolean')throw Error('Invalid version 4 settings');
   if(value.version===5&&!['easy','normal','hard'].includes(value.difficulty as string))throw Error('Invalid difficulty');
   const difficulty=value.version===4?(value.winnable?'easy':'normal'):value.difficulty as Difficulty;
+  // Music, reminder and table colour came later in version 5, so a file without them gets the defaults.
+  const music=value.music??defaultSettings.music,reminder=value.reminder??false,table=value.table??'green';
+  if(typeof music!=='boolean'||typeof reminder!=='boolean'||!['green','blue','burgundy','plum'].includes(table as string))throw Error('Invalid version 5 settings');
   return {...v3,sound:value.sound as boolean,haptics:value.haptics as boolean,showClock:value.showClock as boolean,
-    difficulty,introSeen:value.introSeen as boolean};
+    difficulty,introSeen:value.introSeen as boolean,music,reminder,table:table as TableStyle};
 }
 export async function readSettings():Promise<CozySettings>{
   const file=active();return file.exists?validateSettings(JSON.parse(await file.text())):defaultSettings;

@@ -55,3 +55,13 @@ test('replaying a won deal after another game counts as a new attempt',()=>{
   s=gameWon(gameStarted(s,20261212001),20261212001,80,50);
   assert.deepEqual([s.played,s.won,s.streak,s.dailyWins.length],[3,2,1,1]);
 });
+
+test('achievements and garden level',async()=>{
+  const {achievements}=await import('../../src/domain/stats/achievements.ts');
+  const {gardenLevel}=await import('../../src/domain/garden/level.ts');
+  const s=gameWon(emptyStats(),5,100,200,825);
+  assert.deepEqual(achievements.filter(a=>a.done(s)).map(a=>a.id),['win-1','time-300','moves-120','score-700']);
+  assert.equal(new Set(achievements.map(a=>a.id)).size,achievements.length);
+  assert.deepEqual(gardenLevel(0),{level:1,name:'Bar jord',next:10});
+  assert.equal(gardenLevel(5000).next,null);
+});
