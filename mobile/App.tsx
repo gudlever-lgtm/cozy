@@ -42,6 +42,15 @@ import {readStats,writeStats} from './src/nativeStats';
 import {configureFeedback,feedback} from './src/feedback';
 import {Confetti} from './src/Confetti';
 import {Intro} from './src/Intro';
+import {FreeCellBoard} from './src/FreeCellBoard';
+import {readFreeCell,writeFreeCell} from './src/nativeFreeCell';
+import * as freeCell from '../src/domain/solitaire/freecell';
+import type {FreeCellMove} from '../src/domain/solitaire/freecell';
+import {PatienceBoard} from './src/PatienceBoard';
+import {readPatience,writePatience} from './src/nativePatience';
+import type {PatienceSave} from './src/nativePatience';
+import {hintPatience,newPatience,patienceSeed,play as playPatienceMove,scorePatience,solvePatience,stuckPatience,undoPatience,variantIds,variants,won as patienceWon} from '../src/domain/solitaire/patience';
+import type {PMove,VariantId} from '../src/domain/solitaire/patience';
 import Birdhouse from '../assets/v3/decorations/birdhouse.svg';
 import FlowerCart from '../assets/v3/decorations/flower-cart.svg';
 import Lantern from '../assets/v3/decorations/lantern.svg';
@@ -176,6 +185,22 @@ export default function App() {
   }
   const [game,setGame] = useState(() => newGame(20261113,3));
   const [ledger,setLedger] = useState<Ledger>(()=>emptyLedger());
+  // FreeCell keeps its own deal; `active` says which solitaire is on the table.
+  const [freecell,setFreecell]=useState(()=>freeCell.newFreeCell(20261113));
+  const [freecellActive,setFreecellActive]=useState(false);
+  const [freecellLoaded,setFreecellLoaded]=useState(false);
+  const [freecellBlocked,setFreecellBlocked]=useState(false);
+  const [freecellHint,setFreecellHint]=useState<FreeCellMove|null>(null);
+  // The game on the table, whichever kind: clock, stats, score and the victory overlay follow it.
+  // The ten other solitaires share one save; `active` names the one on the table, which then wins over FreeCell.
+  const [patience,setPatience]=useState<PatienceSave>({active:null,games:{}});
+  const [patienceLoaded,setPatienceLoaded]=useState(false);
+  const [patienceBlocked,setPatienceBlocked]=useState(false);
+  const [patienceHint,setPatienceHint]=useState<PMove|null>(null);
+  const pat=patience.active?patience.games[patience.active]??null:null;
+  const tablesLoaded=freecellLoaded&&patienceLoaded;
+  const klondikeOff=freecellActive||pat!==null;
+  const play=pat?{seed:pat.seed,moves:pat.moves,won:patienceWon(pat)}:freecellActive?{seed:freecell.seed,moves:freecell.moves,won:freeCell.isWon(freecell)}:{seed:game.seed,moves:game.moves,won:isWon(game)};
   useEffect(()=>{
     const reached=ledger.entries.some(entry=>entry.type==='earn'&&entry.reason==='Blomsterdrivhuset: fem ting fundet')?3:
       ledger.entries.some(entry=>entry.type==='earn'&&entry.reason==='Patchworkstuen: fem ting fundet')?2:1;
@@ -276,23 +301,25 @@ export default function App() {
   const offsetRef = useRef(offset);
   offsetRef.current=offset;
   const {width,height} = useWindowDimensions();
-  const {landscape,gardenWidth,cardWidth,cardHeight,tableauHeight}=cozyLayout(width-insets.left-insets.right,height,settings.cardSize);
+  const {landscape,gardenWidth,boardWidth,cardWidth,cardHeight,tableauHeight}=cozyLayout(width-insets.left-insets.right,height,settings.cardSize);
+  // FreeCell has eight columns, and its top row adds two framed zones: 40 px of padding, borders and gaps.
+  const freecellCardWidth=Math.min(cardWidth,(boardWidth-12-40)/8);
   const navBottom=Math.max(insets.bottom,8);
   const hiddenSceneWidth=Math.max(hiddenViewport.width,hiddenViewport.height*330/470);
   const hiddenSceneHeight=hiddenSceneWidth*470/330;
   // Six full-size bottom cards plus the action buttons fit side-by-side on wider phones.
   const wideLandscapeDock=landscape&&width>=840;
   const animationFactor={calm:1.5,normal:1,fast:0.6}[settings.animationSpeed];
-  const won=isWon(game);
+  const won=play.won;
   // Undos and hints asked for cost points; reset with each new deal. ponytail: not saved, so a restart forgives them.
-  const [assistState,setAssistState]=useState({seed:game.seed,undos:0,hints:0});
-  const assists=assistState.seed===game.seed?assistState:{seed:game.seed,undos:0,hints:0};
+  const [assistState,setAssistState]=useState({seed:play.seed,undos:0,hints:0});
+  const assists=assistState.seed===play.seed?assistState:{seed:play.seed,undos:0,hints:0};
   const setAssists=setAssistState;
-  const points=score(game,assists.undos,assists.hints);
+  const points=pat?scorePatience(pat,assists.undos,assists.hints):freecellActive?freeCell.score(freecell,assists.undos,assists.hints):score(game,assists.undos,assists.hints);
   const today=String(dailySeedBase()/1000);
-  const daily=dailyKey(game.seed)!==null;
+  const daily=!klondikeOff&&dailyKey(game.seed)!==null;
   const dayLabel=daily&&dailyKey(game.seed)!==today?` · ${Number(dailyKey(game.seed)!.slice(6))}/${Number(dailyKey(game.seed)!.slice(4,6))}`:'';
-  const winAmount=useMemo(()=>won?winReward(dealIsEasy(game.seed,game.drawCount,game.maxPasses))+(dailyKey(game.seed)===today?dailyStreakBonus(dailyStreak(stats.dailyWins,today)):0):0,[won,game.seed,game.drawCount,game.maxPasses,today]);
+  const winAmount=useMemo(()=>!won?0:pat?winReward(solvePatience(pat.variant,pat.seed)===52):freecellActive?winReward(false):winReward(dealIsEasy(game.seed,game.drawCount,game.maxPasses))+(dailyKey(game.seed)===today?dailyStreakBonus(dailyStreak(stats.dailyWins,today)):0),[won,pat?.variant,freecellActive,game.seed,game.drawCount,game.maxPasses,today]);
   const stuckKey=`${game.seed}-${game.moves}`;
   const stuck=useMemo(()=>game.moves>0&&!isWon(game)&&isStuck(game),[game]);
   // Draw-three shows the two cards under the playable one.
@@ -304,7 +331,7 @@ export default function App() {
     if(!loaded||!won){victoryProgress.setValue(0);return;}
     victoryProgress.setValue(0);
     Animated.spring(victoryProgress,{toValue:1,friction:5,tension:32/animationFactor,useNativeDriver:true}).start();
-  },[loaded,won,game.seed,victoryProgress,animationFactor]);
+  },[loaded,won,play.seed,victoryProgress,animationFactor]);
   const gardenHeight=measuredGardenHeight || Math.max(200,height-124);
   gardenViewportRef.current={width:gardenWidth,height:gardenHeight,zoom};
   useEffect(()=>setOffset(current=>clampGardenOffset(current,zoom,gardenWidth,gardenHeight)),[zoom,gardenWidth,gardenHeight]);
@@ -379,6 +406,26 @@ export default function App() {
   },[game,ledger,loaded,saveBlocked]);
   useEffect(()=>{
     let mounted=true;
+    readFreeCell().then(saved=>{if(mounted&&saved){setFreecell(saved.game);setFreecellActive(saved.active);}})
+      .catch(()=>{if(mounted){unreadable('cozy-v3-freecell.json',setFreecellBlocked);}})
+      .finally(()=>{if(mounted)setFreecellLoaded(true);});
+    return ()=>{mounted=false;};
+  },[]);
+  useEffect(()=>{
+    if(freecellLoaded&&!freecellBlocked)writeFreeCell({active:freecellActive,game:freecell}).catch(()=>setMessage('FreeCell kunne ikke gemmes.'));
+  },[freecell,freecellActive,freecellLoaded,freecellBlocked]);
+  useEffect(()=>{
+    let mounted=true;
+    readPatience().then(saved=>{if(mounted&&saved)setPatience(saved);})
+      .catch(()=>{if(mounted){unreadable('cozy-v3-patience.json',setPatienceBlocked);}})
+      .finally(()=>{if(mounted)setPatienceLoaded(true);});
+    return ()=>{mounted=false;};
+  },[]);
+  useEffect(()=>{
+    if(patienceLoaded&&!patienceBlocked)writePatience(patience).catch(()=>setMessage('Kabalen kunne ikke gemmes.'));
+  },[patience,patienceLoaded,patienceBlocked]);
+  useEffect(()=>{
+    let mounted=true;
     readQuestEvents().then(events=>{if(mounted)setQuestEvents(pruneQuestEvents(events));})
       .catch(()=>{if(mounted){unreadable('cozy-v3-quest-events.json',setQuestEventsBlocked);}})
       .finally(()=>{if(mounted)setQuestEventsLoaded(true);});
@@ -433,13 +480,13 @@ export default function App() {
   },[stats,statsLoaded,statsBlocked]);
   // The clock lives in a ref and is saved with each move, so a tick never writes a file.
   useEffect(()=>{
-    if(loaded&&statsLoaded)seconds.current=game.moves>0&&stats.clockSeed===game.seed?stats.seconds:0;
-  },[game.seed,loaded,statsLoaded]);
+    if(loaded&&tablesLoaded&&statsLoaded)seconds.current=play.moves>0&&stats.clockSeed===play.seed?stats.seconds:0;
+  },[play.seed,loaded,tablesLoaded,statsLoaded]);
   useEffect(()=>{
-    if(!loaded||!statsLoaded||game.moves===0||isWon(game))return;
-    setStats(current=>({...gameStarted(current,game.seed),seconds:seconds.current,clockSeed:game.seed}));
-  },[game.moves,game.seed,loaded,statsLoaded]);
-  const clockRunning=screen==='cards'&&game.moves>0&&!isWon(game);
+    if(!loaded||!tablesLoaded||!statsLoaded||play.moves===0||play.won)return;
+    setStats(current=>({...gameStarted(current,play.seed),seconds:seconds.current,clockSeed:play.seed}));
+  },[play.moves,play.seed,loaded,tablesLoaded,statsLoaded]);
+  const clockRunning=screen==='cards'&&play.moves>0&&!play.won;
   useEffect(()=>{
     if(!clockRunning)return;
     const timer=setInterval(()=>{seconds.current++;if(settings.showClock)setClockTick(tick=>tick+1);},1000);
@@ -478,7 +525,7 @@ export default function App() {
   }
 
   useEffect(()=>{
-    if(!loaded || !isWon(game))return;
+    if(!loaded||!tablesLoaded||klondikeOff||!isWon(game))return;
     const mode=solitaireModes[activeModeIndex(game.drawCount,game.maxPasses)];
     // recordOnce: a replayed deal paid under older reward sizes keeps its first entry instead of conflicting.
     setLedger(previous=>{
@@ -489,7 +536,68 @@ export default function App() {
     if(questEventsLoaded){trackQuest('solitaire-win',`solitaire-win-${mode.id}-${game.seed}`);
       if(game.drawCount===3)trackQuest('three-win',`three-win-${game.seed}`);}
     if(statsLoaded&&stats.wonSeed!==game.seed){feedback('win');setStats(current=>gameWon(current,game.seed,game.moves,seconds.current,points));}
-  },[game,loaded,questEventsLoaded,statsLoaded]);
+  },[game,loaded,tablesLoaded,klondikeOff,questEventsLoaded,statsLoaded]);
+  useEffect(()=>{
+    if(!tablesLoaded||pat||!freecellActive||!freeCell.isWon(freecell))return;
+    const id=`solitaire-win-freecell-${freecell.seed}`;
+    setLedger(previous=>recordOnce(previous,{id,type:'earn',amount:winReward(false),reason:'FreeCell gennemført'}));
+    if(questEventsLoaded)trackQuest('solitaire-win',id);
+    if(statsLoaded&&stats.wonSeed!==freecell.seed){feedback('win');setStats(current=>gameWon(current,freecell.seed,freecell.moves,seconds.current,points));}
+  },[freecell,tablesLoaded,pat,freecellActive,questEventsLoaded,statsLoaded]);
+  useEffect(()=>{
+    if(!tablesLoaded||!pat||!patienceWon(pat))return;
+    const id=`solitaire-win-${pat.variant}-${pat.seed}`;
+    setLedger(previous=>recordOnce(previous,{id,type:'earn',amount:winReward(solvePatience(pat.variant,pat.seed)===52),reason:`${variants[pat.variant].title} gennemført`}));
+    if(questEventsLoaded)trackQuest('solitaire-win',id);
+    if(statsLoaded&&stats.wonSeed!==pat.seed){feedback('win');setStats(current=>gameWon(current,pat.seed,pat.moves,seconds.current,points));}
+  },[pat,tablesLoaded,questEventsLoaded,statsLoaded]);
+  function startPatience(variant:VariantId){
+    stopVisualCue();seconds.current=0;setPatienceHint(null);setMessage('');setFreecellActive(false);
+    const next=newPatience(variant,patienceSeed(variant,Date.now(),settings.difficulty));
+    setPatience(current=>({active:variant,games:{...current.games,[variant]:next}}));
+  }
+  /** Back to a saved deal of this kind if there is one, else a new deal. */
+  function openPatience(variant:VariantId){
+    const saved=patience.games[variant];
+    if(!saved||patienceWon(saved))return startPatience(variant);
+    stopVisualCue();setPatienceHint(null);setMessage('');setFreecellActive(false);
+    setPatience(current=>({...current,active:variant}));
+  }
+  function setPat(next:NonNullable<typeof pat>){setPatience(current=>({...current,games:{...current.games,[next.variant]:next}}));}
+  function playPatience(move:PMove){
+    if(!pat)return;
+    setPatienceHint(null);feedback('card');trackQuest('move',`move-${pat.seed}-${pat.moves+1}`);
+    const after=playPatienceMove(pat,move);
+    setPat(after);
+    if(stuckPatience(after))setMessage('Ingen nye træk. Fortryd eller start et nyt spil.');
+  }
+  function patienceHintNow(){
+    if(!pat)return;
+    const next=hintPatience(pat);
+    if(!next){setMessage('Ingen nye træk');return;}
+    setAssists({...assists,hints:assists.hints+1});setPatienceHint(next);
+    setMessage(next.from===next.to?'Vend et kort fra bunken':'Prøv de markerede kort');
+  }
+  function startFreeCell(){
+    stopVisualCue();seconds.current=0;setFreecellHint(null);setMessage('');
+    // ponytail: plain random deal; nearly every FreeCell deal can be won, so difficulty is not applied here.
+    setFreecell(freeCell.newFreeCell(Date.now()));setFreecellActive(true);setPatience(current=>({...current,active:null}));
+  }
+  function playFreeCell(next:FreeCellMove){
+    setFreecellHint(null);feedback('card');trackQuest('move',`move-${freecell.seed}-${freecell.moves+1}`);
+    const after=freeCell.applyMove(freecell,next,settings.autoMove);
+    setFreecell(after);
+    if(freeCell.isStuck(after))setMessage('Ingen træk tilbage. Fortryd eller start et nyt spil.');
+  }
+  function freecellHintNow(){
+    const next=freeCell.hint(freecell);
+    if(!next){setMessage('Ingen lovlige træk');return;}
+    setAssists({...assists,hints:assists.hints+1});setFreecellHint(next);
+    setMessage(next.to.kind==='foundation'?'Læg kortet på en grundbunke':next.to.kind==='cell'?'Læg kortet i en fri celle':`Flyt ${next.count>1?`${next.count} kort`:'kortet'} til kolonne ${next.to.index+1}`);
+  }
+  function newGameOnTable(){
+    if(pat)startPatience(pat.variant);else if(freecellActive)startFreeCell();else startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true);
+  }
   function startSolitaire(index:number,applyPreference=false,daily:Date|false=false){
     if(!modeUnlocked(ledger,index)){setMessage('Gennemfør fem kabaler for at låse Udfordring op');return;}
     stopVisualCue();const effectiveIndex=applyPreference&&index<2?(settings.drawPreference===3?1:0):index;
@@ -498,10 +606,10 @@ export default function App() {
     // A day's deal is normal difficulty and the same for everyone all day; other deals follow the setting.
     const seed=daily?dealSeed(dailySeedBase(daily),'normal',drawCount,mode.maxPasses):dealSeed(Date.now(),settings.difficulty,drawCount,mode.maxPasses);
     seconds.current=0; // a restarted daily deal keeps its seed, so the seed effect would not reset the clock
-    setGame(newGame(seed,drawCount,mode.maxPasses));setChosen(null);setMessage('');
+    setGame(newGame(seed,drawCount,mode.maxPasses));setChosen(null);setMessage('');setFreecellActive(false);setPatience(current=>({...current,active:null}));
   }
   function confirmNewGame(start:()=>void){
-    if(game.moves===0||isWon(game)){start();return;}
+    if(play.moves===0||play.won){start();return;}
     Alert.alert('Nyt spil?','Det igangværende spil går tabt.',[{text:'Fortsæt spillet',style:'cancel'},{text:'Nyt spil',onPress:start}]);
   }
   function collectGlow(index:number){
@@ -695,10 +803,10 @@ export default function App() {
       {chosen&&source&&chosen.kind===source.kind&&chosen.from===source.from&&(source.kind!=='tableau'||source.at>=chosen.at)&&<View pointerEvents="none" style={[StyleSheet.absoluteFill,styles.chosenCard]}/>}</View>;
   }
   useEffect(()=>{
-    if(!settings.autoHints||screen!=='cards'||autoRunning||draggingCard||isWon(game))return;
+    if(!settings.autoHints||screen!=='cards'||klondikeOff||autoRunning||draggingCard||isWon(game))return;
     const timer=setTimeout(()=>showHint(),9000);
     return ()=>clearTimeout(timer);
-  },[game,screen,settings.autoHints,autoRunning,draggingCard]);
+  },[game,screen,settings.autoHints,autoRunning,draggingCard,klondikeOff]);
   return <ImageBackground source={screen==='cards'?solitaireTable:gardenIllustrations[screen==='garden'?gardenScene:actualSeason]} resizeMode="cover" style={[styles.root,{paddingTop:insets.top,paddingLeft:insets.left},landscape&&styles.landscapeRoot]}>
     <StatusBar style={screen==='cards'||(screen==='mini'&&miniKind==='hidden')?'light':'dark'}/>
     {screen === 'garden' ? <View style={styles.garden} onLayout={event=>{
@@ -773,7 +881,11 @@ export default function App() {
         </>}
       </View>
     </View> : screen === 'cards' ? <View style={{flex:1}}><ImageBackground source={solitaireTable} resizeMode="cover" style={StyleSheet.absoluteFill}/><ScrollView key={landscape?'cards-landscape':'cards-portrait'} style={styles.board} contentContainerStyle={[styles.boardContent,landscape&&styles.landscapeBoardContent]}>
-      <Text style={[styles.boardTitle,landscape&&styles.landscapeBoardTitle]}>{daily?`Dagens kabale${dayLabel}`:solitaireModes[activeModeIndex(game.drawCount,game.maxPasses)].title}</Text><Text style={styles.boardMeta}>Flytninger: {game.moves}{settings.showClock?` · ⏱ ${clock(seconds.current)} · Point ${points}`:''} · Lysglimt ✨ {balance(ledger)}{game.maxPasses!==null?` · Vendinger tilbage: ${Math.max(0,game.maxPasses-game.passes)}`:''}</Text>
+      <Text style={[styles.boardTitle,landscape&&styles.landscapeBoardTitle]}>{pat?variants[pat.variant].title:freecellActive?'FreeCell':daily?`Dagens kabale${dayLabel}`:solitaireModes[activeModeIndex(game.drawCount,game.maxPasses)].title}</Text><Text style={styles.boardMeta}>Flytninger: {play.moves}{settings.showClock?` · ⏱ ${clock(seconds.current)} · Point ${points}`:''} · Lysglimt ✨ {balance(ledger)}{!klondikeOff&&game.maxPasses!==null?` · Vendinger tilbage: ${Math.max(0,game.maxPasses-game.passes)}`:''}</Text>
+      {pat?<PatienceBoard game={pat} width={boardWidth-12} height={Math.max(260,height-insets.top-navBottom-300)} cardStyle={settings.cardStyle} back={settings.cardBack}
+        doubleTap={settings.autoMove&&settings.doubleTap} hintMove={patienceHint} onMove={playPatience} onReject={rejectMove}/>:
+      freecellActive?<FreeCellBoard game={freecell} cardWidth={freecellCardWidth} cardHeight={freecellCardWidth*cardHeight/cardWidth} cardStyle={settings.cardStyle} back={settings.cardBack}
+        doubleTap={settings.autoMove&&settings.doubleTap} hintMove={freecellHint} onMove={playFreeCell} onReject={rejectMove}/>:
       <View style={[styles.piles,{minHeight:tableauHeight,flexGrow:landscape?0:1},landscape&&styles.landscapePiles]}>{game.tableau.map((pile,index)=><Pressable ref={view=>{tableauTargets.current[index]=view;}} key={index} onPress={()=>move('tableau',index)}
         accessibilityLabel={`Kolonne ${index+1}`} style={{width:cardWidth,minHeight:tableauHeight,zIndex:draggingCard&&pile.some(c=>c.id===draggingCard)?100:0}}>
         {visibleTableauIndexes(pile,expandedColumn===index).map((at,visibleIndex)=>{const value=pile[at];return <View key={value.id} style={{marginTop:visibleIndex?-cardHeight+(expandedColumn===index?40:27):0,zIndex:draggingCard===value.id?999:visibleIndex,elevation:draggingCard===value.id?15:0}}>
@@ -783,15 +895,15 @@ export default function App() {
           {!value.up&&pile.filter(c=>!c.up).length>1&&<View pointerEvents="none" style={styles.columnCount}><Text style={styles.columnCountText}>{pile.filter(c=>!c.up).length}</Text></View>}
         </View>;})}
         {!pile.length&&<View style={[styles.slot,{height:cardHeight}]}><View style={[styles.emptySlot,{width:cardWidth,height:cardHeight}]}/></View>}
-      </Pressable>)}</View>
+      </Pressable>)}</View>}
     </ScrollView>
     {won&&<Confetti width={width} height={height}/>}
-    {stuck&&!autoRunning&&stuckSeen!==stuckKey&&<View style={styles.victory}><Text style={styles.victoryText}>Ingen oplagte træk</Text><Text style={styles.victorySubtitle}>Bunken er gennemset, og intet kort kan komme videre.</Text>
-      <View style={styles.settingRow}><CozyButton compact secondary label="Fortryd" onPress={()=>undoMove}/><CozyButton compact secondary label="Spil videre" onPress={()=>setStuckSeen(stuckKey)}/><CozyButton compact label="Nyt spil" onPress={()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true)}/></View></View>}
-    {won&&<Animated.View pointerEvents="box-none" style={[styles.victory,{opacity:victoryProgress,transform:[{scale:victoryProgress.interpolate({inputRange:[0,1],outputRange:[0.75,1]})}]}]}><Text style={styles.victoryStars}>✦ ✨ ✦</Text><Text style={styles.victoryText}>Tillykke!</Text><Text style={styles.victorySubtitle}>En vidunderlig kabale er fuldført</Text><Text style={styles.victorySubtitle}>{game.moves} flytninger{seconds.current?` · ${clock(seconds.current)}`:''} · {points} point</Text><Text style={styles.victoryStars}>✨ +{winAmount} Lysglimt ✨</Text><CozyButton wide label="Nyt spil" onPress={()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true)}/></Animated.View>}
+    {!klondikeOff&&stuck&&!autoRunning&&stuckSeen!==stuckKey&&<View style={styles.victory}><Text style={styles.victoryText}>Ingen oplagte træk</Text><Text style={styles.victorySubtitle}>Bunken er gennemset, og intet kort kan komme videre.</Text>
+      <View style={styles.settingRow}><CozyButton compact secondary label="Fortryd" onPress={undoMove}/><CozyButton compact secondary label="Spil videre" onPress={()=>setStuckSeen(stuckKey)}/><CozyButton compact label="Nyt spil" onPress={()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true)}/></View></View>}
+    {won&&<Animated.View pointerEvents="box-none" style={[styles.victory,{opacity:victoryProgress,transform:[{scale:victoryProgress.interpolate({inputRange:[0,1],outputRange:[0.75,1]})}]}]}><Text style={styles.victoryStars}>✦ ✨ ✦</Text><Text style={styles.victoryText}>Tillykke!</Text><Text style={styles.victorySubtitle}>En vidunderlig kabale er fuldført</Text><Text style={styles.victorySubtitle}>{play.moves} flytninger{seconds.current?` · ${clock(seconds.current)}`:''} · {points} point</Text><Text style={styles.victoryStars}>✨ +{winAmount} Lysglimt ✨</Text><CozyButton wide label="Nyt spil" onPress={newGameOnTable}/></Animated.View>}
     <View style={[styles.solitaireDock,landscape&&styles.landscapeDock]}>
       <View style={[styles.bottomControls,wideLandscapeDock&&styles.wideBottomControls]}>
-      <View style={[styles.bottomPiles,wideLandscapeDock&&styles.wideBottomPiles]}>
+      {!klondikeOff&&<View style={[styles.bottomPiles,wideLandscapeDock&&styles.wideBottomPiles]}>
         <View style={styles.drawZone} accessibilityLabel="Trækbunke og vendte kort">
           <View style={styles.zoneLabels}><Text style={styles.zoneLabel}>TRÆK</Text><Text style={styles.zoneLabel}>VENDT</Text></View>
           <View style={styles.zoneCards}>
@@ -811,14 +923,22 @@ export default function App() {
               {pile.length ? card(pile.at(-1)!,()=>chosen?move('foundation',index):setChosen({kind:'foundation',from:index,at:pile.length-1}),{kind:'foundation',from:index,at:pile.length-1}) : <><View style={[styles.emptySlot,{width:cardWidth,height:cardHeight}]}/><Text style={styles.emptyMark}>A</Text></>}</Pressable>)}
           </View>
         </View>
-      </View>
+      </View>}
       <View style={[styles.compactActions,wideLandscapeDock&&styles.wideCompactActions]}>
-        {[
-          {icon:'↶',label:'Fortryd',disabled:autoRunning||game.history.length===0,onPress:()=>undoMove},
+        {(pat?[
+          {icon:'↶',label:'Fortryd',disabled:pat.history.length===0,onPress:()=>{setAssists({...assists,undos:assists.undos+1});setPatienceHint(null);setPat(undoPatience(pat));}},
+          {icon:'✧',label:'Tip',disabled:false,onPress:patienceHintNow},
+          {icon:'↻',label:'Nyt spil',disabled:false,onPress:()=>confirmNewGame(()=>startPatience(pat.variant))},
+        ]:freecellActive?[
+          {icon:'↶',label:'Fortryd',disabled:freecell.history.length===0,onPress:()=>{setAssists({...assists,undos:assists.undos+1});setFreecellHint(null);setFreecell(freeCell.undo(freecell));}},
+          {icon:'✧',label:'Tip',disabled:false,onPress:freecellHintNow},
+          {icon:'↻',label:'Nyt spil',disabled:false,onPress:()=>confirmNewGame(startFreeCell)},
+        ]:[
+          {icon:'↶',label:'Fortryd',disabled:autoRunning||game.history.length===0,onPress:undoMove},
           {icon:'✧',label:'Tip',disabled:autoRunning,onPress:()=>{if(hint(game).move)setAssists({...assists,hints:assists.hints+1});showHint();}},
           {icon:'⇧',label:'Auto-tøm',disabled:!settings.autoMove||!canAutoFinish(game)||autoRunning,onPress:()=>{void playFinish();}},
           {icon:'↻',label:'Nyt spil',disabled:autoRunning,onPress:()=>confirmNewGame(()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true))},
-        ].map(action=><Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} accessibilityHint={action.label==='Fortryd'&&game.history.length===0?'Tilgængelig efter dit første træk':action.label==='Auto-tøm'&&!canAutoFinish(game)?'Tilgængelig når resten af kabalen kan afsluttes automatisk':undefined} accessibilityState={{disabled:action.disabled}} disabled={action.disabled} onPress={action.onPress}
+        ]).map(action=><Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} accessibilityHint={klondikeOff?undefined:action.label==='Fortryd'&&game.history.length===0?'Tilgængelig efter dit første træk':action.label==='Auto-tøm'&&!canAutoFinish(game)?'Tilgængelig når resten af kabalen kan afsluttes automatisk':undefined} accessibilityState={{disabled:action.disabled}} disabled={action.disabled} onPress={action.onPress}
           style={({pressed})=>[styles.iconAction,action.disabled&&styles.iconActionDisabled,pressed&&styles.pressed]}><View pointerEvents="none" style={styles.gloss}/><Text style={styles.iconActionGlyph}>{action.icon}</Text><Text style={styles.iconActionLabel}>{action.label}</Text></Pressable>)}
       </View>
       </View>
@@ -831,9 +951,17 @@ export default function App() {
           <View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,daily&&styles.activeText]}>📅 Dagens kabale</Text>
           <Text style={[styles.modeSmall,daily&&styles.activeText]}>{stats.dailyWins.includes(today)?'✓ Løst i dag':'Ny hver dag'}</Text>
         </Pressable>
-        {solitaireModes.map((mode,index)=>{const unlocked=modeUnlocked(ledger,index);const selected=!daily&&index===activeModeIndex(game.drawCount,game.maxPasses);return <Pressable key={mode.id} accessibilityRole="button" accessibilityState={{disabled:!unlocked,selected}} disabled={!unlocked||autoRunning} style={({pressed})=>[styles.modeButton,selected&&styles.modeButtonActive,!unlocked&&styles.modeButtonLocked,pressed&&styles.pressed]} onPress={()=>confirmNewGame(()=>{if(index<2)setSettings(current=>({...current,drawPreference:index===1?3:1}));startSolitaire(index);})}>
+        {solitaireModes.map((mode,index)=>{const unlocked=modeUnlocked(ledger,index);const selected=!daily&&!klondikeOff&&index===activeModeIndex(game.drawCount,game.maxPasses);return <Pressable key={mode.id} accessibilityRole="button" accessibilityState={{disabled:!unlocked,selected}} disabled={!unlocked||autoRunning} style={({pressed})=>[styles.modeButton,selected&&styles.modeButtonActive,!unlocked&&styles.modeButtonLocked,pressed&&styles.pressed]} onPress={()=>confirmNewGame(()=>{if(index<2)setSettings(current=>({...current,drawPreference:index===1?3:1}));startSolitaire(index);})}>
           <View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,selected&&styles.activeText]}>{unlocked?mode.title:`🔒 ${mode.title}`}</Text>
           <Text style={[styles.modeSmall,selected&&styles.activeText]}>{unlocked?mode.description:`${totalSolitaireWins(ledger)}/5 sejre`}</Text>
+        </Pressable>;})}
+        <Pressable accessibilityRole="button" accessibilityState={{selected:freecellActive&&!pat}} disabled={autoRunning} style={({pressed})=>[styles.modeButton,freecellActive&&styles.modeButtonActive,pressed&&styles.pressed]} onPress={()=>confirmNewGame(startFreeCell)}>
+          <View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,freecellActive&&styles.activeText]}>FreeCell</Text>
+          <Text style={[styles.modeSmall,freecellActive&&styles.activeText]}>Fire frie celler, alle kort synlige</Text>
+        </Pressable>
+        {variantIds.map(id=>{const selected=pat?.variant===id;return <Pressable key={id} accessibilityRole="button" accessibilityState={{selected}} disabled={autoRunning} style={({pressed})=>[styles.modeButton,selected&&styles.modeButtonActive,pressed&&styles.pressed]} onPress={()=>selected?undefined:confirmNewGame(()=>openPatience(id))}>
+          <View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,selected&&styles.activeText]}>{variants[id].title}</Text>
+          <Text style={[styles.modeSmall,selected&&styles.activeText]}>{variants[id].blurb}</Text>
         </Pressable>;})}
       </ScrollView>
     </View>{autoRunning&&<Pressable accessibilityLabel="Spring animation over" onPress={()=>{skipFinish.current=true;}} style={StyleSheet.absoluteFill}/>}</View> : screen==='mini' ? <ImageBackground source={gardenIllustrations[actualSeason]} resizeMode="cover" style={{flex:1}}>
