@@ -29,7 +29,7 @@ export function MemoryBoard({game,onFlip,onNew,landscape=false}:{game:MemoryGame
         {visible?<Image source={avatars[kind]} resizeMode="contain" style={{width:tileWidth-5,height:tileHeight-6}}/>:<Image source={cardBack} resizeMode="stretch" style={{width:tileWidth-5,height:tileHeight-5}}/>}
       </Pressable>;
     })}</View>
-    {won?<Text style={styles.title}>Alle par fundet! +5 Lysglimt ✦</Text>:<Text style={styles.caption}>Vend to kort ad gangen</Text>}
+    {won?<Text style={styles.title}>Alle par fundet! +5 Lysglimt</Text>:<Text style={styles.caption}>Vend to kort ad gangen</Text>}
     <CozyButton label={won&&game.level<4?'Næste niveau':'Nyt vendespil'} wide onPress={onNew}/>
   </View>;
 }

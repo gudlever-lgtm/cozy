@@ -14,6 +14,11 @@ Et udviklingsværktøj må ikke selv skifte illustration, layout eller kontrolfo
 ## Eventyrbog-stil (godkendt 2026-12-13)
 Alt uden for kabalebrættet følger `mobile/src/theme.ts`: pergament-paneler med brun blækkant, mosgrønne primærknapper, træ i bundmenu og kabale-dock, Alegreya til overskrifter og Nunito til tekst. Den blanke blå/guld-stil er udgået. Kabalebræt, kort og baggrunde er uændrede.
 
+Malet UI-grafik (2026-12-13) ligger i `mobile/assets/ui/` og bruges via `mobile/src/Art.tsx`:
+- `parchment.webp` og `wood.webp`: 512 px sømløse teksturer (`<Texture/>`) bag paneler, sekundærknapper, faner, bundmenu og kabale-dock.
+- 12 ikoner, 192 px webp med gennemsigtig baggrund (`<UiIcon/>`, `<Glow/>`, `<IconLabel/>`): lås, Lysglimt, fortryd, tip, auto-tøm, nyt spil, dagens kabale, uge, pokal, statistik, lyd og vibration.
+Al UI-grafik skal være malet; ingen emoji eller vektor-ikoner som erstatning.
+
 ## Visuel retning (godkendt for grafikpakken)
 - Premium, varm cottage garden og eventyrbogs-æstetik.
 - Rolige, lyse papirflader til indhold og dekorative illustrationer som supplement.

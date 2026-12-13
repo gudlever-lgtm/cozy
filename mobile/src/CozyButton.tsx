@@ -1,6 +1,8 @@
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 import {color, font} from './theme';
+import {Texture, UiIcon} from './Art';
+import type {IconName} from './Art';
 
 export function CozyButton({label,onPress,wide=false,secondary=false,compact=false,disabled=false}:{
   label:string;onPress:()=>void;wide?:boolean;secondary?:boolean;compact?:boolean;disabled?:boolean;
@@ -8,13 +10,14 @@ export function CozyButton({label,onPress,wide=false,secondary=false,compact=fal
   const w=wide?212:compact?90:104;
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
     style={({pressed})=>[styles.button,secondary?styles.secondary:styles.primary,{width:w,opacity:disabled?0.45:1,transform:[{translateY:pressed&&!disabled?2:0}]},pressed&&!disabled&&styles.pressed]}>
+    {secondary&&<Texture/>}
     <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.label,{color:secondary?color.ink:color.onMoss}]}>{label}</Text>
   </Pressable>;
 }
 
 // Moss primary and parchment secondary, both drawn in code so they never stretch.
 const styles=StyleSheet.create({
-  button:{height:46,marginVertical:1,borderRadius:14,borderWidth:2,borderBottomWidth:5,justifyContent:'center',alignItems:'center',paddingHorizontal:6,shadowColor:color.shadow,shadowOpacity:0.3,shadowRadius:4,shadowOffset:{width:0,height:2},elevation:4},
+  button:{overflow:'hidden',height:46,marginVertical:1,borderRadius:14,borderWidth:2,borderBottomWidth:5,justifyContent:'center',alignItems:'center',paddingHorizontal:6,shadowColor:color.shadow,shadowOpacity:0.3,shadowRadius:4,shadowOffset:{width:0,height:2},elevation:4},
   primary:{backgroundColor:color.moss,borderColor:color.mossDark,borderBottomColor:color.mossShadow},
   secondary:{backgroundColor:color.parchment,borderColor:color.rim,borderBottomColor:color.parchmentEdge},
   pressed:{borderBottomWidth:3,elevation:1},
@@ -37,10 +40,10 @@ export function Segmented<T extends string|number>({options,value,onChange}:{opt
 }
 
 /** A settings row: label on the left, an on/off switch on the right. */
-export function Toggle({label,value,onChange,disabled=false}:{label:string;value:boolean;onChange:(next:boolean)=>void;disabled?:boolean}){
+export function Toggle({label,value,onChange,disabled=false,icon}:{label:string;value:boolean;onChange:(next:boolean)=>void;disabled?:boolean;icon?:IconName}){
   return <Pressable accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{checked:value,disabled}} disabled={disabled}
     onPress={()=>onChange(!value)} style={[styles.toggleRow,disabled&&{opacity:0.45}]}>
-    <Text style={styles.toggleLabel}>{label}</Text>
+    {icon&&<UiIcon name={icon} size={28}/>}<Text style={styles.toggleLabel}>{label}</Text>
     <View style={[styles.switch,value&&{backgroundColor:color.moss}]}><View style={[styles.knob,value&&{left:23}]}/></View>
   </Pressable>;
 }

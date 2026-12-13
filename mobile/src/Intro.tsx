@@ -2,6 +2,7 @@ import React,{useState} from 'react';
 import {Image,StyleSheet,Text,View} from 'react-native';
 import {CozyButton} from './CozyButton';
 import {color,font,shape} from './theme';
+import {Texture} from './Art';
 
 const pages=[
   {icon:require('../assets/illustrations/nav-icon-0.webp'),title:'Velkommen til Cozy Solitaire',text:'Læg kabale, optjen Lysglimt og indret din egen have. Alt er gratis, uden reklamer.'},
@@ -15,7 +16,7 @@ export function Intro({onDone}:{onDone:()=>void}){
   const [page,setPage]=useState(0);
   const current=pages[page],last=page===pages.length-1;
   return <View style={styles.backdrop} accessibilityViewIsModal>
-    <View style={styles.panel}>
+    <View style={styles.panel}><Texture/>
       <Image source={current.icon} resizeMode="contain" style={styles.icon}/>
       <Text style={styles.title}>{current.title}</Text>
       <Text style={styles.text}>{current.text}</Text>
