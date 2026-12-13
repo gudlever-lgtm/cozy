@@ -11,6 +11,9 @@
 
 Et udviklingsværktøj må ikke selv skifte illustration, layout eller kontrolform uden en begrundet og godkendt ændring.
 
+## Eventyrbog-stil (godkendt 2026-12-13)
+Alt uden for kabalebrættet følger `mobile/src/theme.ts`: pergament-paneler med brun blækkant, mosgrønne primærknapper, træ i bundmenu og kabale-dock, Alegreya til overskrifter og Nunito til tekst. Den blanke blå/guld-stil er udgået. Kabalebræt, kort og baggrunde er uændrede.
+
 ## Visuel retning (godkendt for grafikpakken)
 - Premium, varm cottage garden og eventyrbogs-æstetik.
 - Rolige, lyse papirflader til indhold og dekorative illustrationer som supplement.

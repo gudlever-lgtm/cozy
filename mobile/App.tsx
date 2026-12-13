@@ -23,7 +23,9 @@ import {CardBack,CardFace,DraggableCard} from './src/DraggableCard';
 import {DraggableDecoration} from './src/DraggableDecoration';
 import {autoPlace} from '../src/domain/solitaire/autoPlace';
 import {cardForVisualMove,tableauLandingOffset,visibleTableauIndexes} from '../src/domain/solitaire/visualMoves';
-import {CozyButton} from './src/CozyButton';
+import {CozyButton,Segmented,Toggle} from './src/CozyButton';
+import {color,font,fontFiles,shape} from './src/theme';
+import {useFonts} from 'expo-font';
 import {MemoryBoard} from './src/MemoryBoard';
 import {newMemoryGame,revealMemory,hideMismatch,memoryWon,nextMemoryLevel} from '../src/domain/minigames/memory';
 import {readMemory,writeMemory} from './src/nativeMemory';
@@ -113,6 +115,7 @@ const cozyAppLogo=require('./assets/icon.png');
 const insets={top:28,bottom:18,left:0,right:0};
 
 export default function App() {
+  const [fontsLoaded]=useFonts(fontFiles);
   useEffect(()=>{
     const timer=setTimeout(()=>{void checkForCozyUpdate();},6500);
     return ()=>clearTimeout(timer);
@@ -360,7 +363,7 @@ export default function App() {
         if(price)setLedger(record(ledger,{id:`garden-purchase-${id}`,type:'spend',amount:price,reason:'Havedekoration'}));
         setPlaced([...placed,{id,kind:gardenTool as DecorationPlacement['kind'],x:nx,y:ny,chapter:gardenChapter}]);
         if(price)feedback('coin');
-        setMessage(price?`Dekoration placeret for ${price} Lysglimt`:'Særlig dekoration placeret ✨');
+        setMessage(price?`Dekoration placeret for ${price} Lysglimt`:'Særlig dekoration placeret ✦');
       }catch{setMessage(`Du skal bruge ${price} Lysglimt for at placere denne dekoration`);}
       setGardenTool(null);
     }
@@ -368,7 +371,7 @@ export default function App() {
   function openChapter(id:ChapterId,title:string,price:number){
     if(balance(ledger)<price){setMessage(`${title} åbnes for ${price} Lysglimt · du har ${balance(ledger)}`);return;}
     const buy=()=>{setLedger(previous=>record(previous,{id:`garden-chapter-${id}`,type:'spend',amount:price,reason:`Åbnede ${title}`}));
-      feedback('coin');setGardenChapter(id);setGardenTool(null);setMovingDecoration(null);setZoom(1);setOffset({x:0,y:0});setMessage(`${title} er åbnet ✨`);};
+      feedback('coin');setGardenChapter(id);setGardenTool(null);setMovingDecoration(null);setZoom(1);setOffset({x:0,y:0});setMessage(`${title} er åbnet ✦`);};
     if(Platform.OS==='web')buy();else Alert.alert(`Åbn ${title}?`,`Prisen er ${price} Lysglimt.`,[{text:'Fortryd',style:'cancel'},{text:'Åbn',onPress:buy}]);
   }
   function removeDecoration(id:string){
@@ -694,7 +697,7 @@ export default function App() {
         setGame(current);setFlight(null);
         if(!skipFinish.current)await new Promise<void>(resolve=>setTimeout(resolve,40));
       }
-      setMessage(isWon(current)?'✨ Fantastisk! Kabalen er fuldført! ✨':'Automatisk tømning er afsluttet');
+      setMessage(isWon(current)?'Fantastisk! Kabalen er fuldført!':'Automatisk tømning er afsluttet');
     }finally{setAutoRunning(false);setFlight(null);}
   }
   async function animateLegalMove(action:Move,instant=false){
@@ -816,6 +819,7 @@ export default function App() {
     const timer=setTimeout(()=>pat?patienceHintNow(true):freecellHintNow(true),PAUSE_HINT_MS);
     return ()=>clearTimeout(timer);
   },[pat,freecell,freecellActive,screen,settings.autoHints,patienceHint,freecellHint]);
+  if(!fontsLoaded)return null;
   return <ImageBackground source={screen==='cards'?solitaireTable:gardenIllustrations[screen==='garden'?gardenScene:actualSeason]} resizeMode="cover" style={[styles.root,{paddingTop:insets.top,paddingLeft:insets.left},landscape&&styles.landscapeRoot]}>
     <StatusBar style={screen==='cards'||(screen==='mini'&&miniKind==='hidden')?'light':'dark'}/>
     {screen === 'garden' ? <View style={styles.garden} onLayout={event=>{
@@ -838,20 +842,20 @@ export default function App() {
         </Pressable>
       </View>
       <View style={[styles.hud,landscape&&styles.landscapeHud]}>
-        <View style={styles.hudText}><Text style={styles.title}>{gardenChapters[gardenChapter].title}</Text><Text>Lysglimt ✨ {balance(ledger)}</Text><Text style={styles.tabText}>{balance(ledger)<10&&placed.length===0?'Vind kabaler for at optjene Lysglimt til haven':`Dekorationer: ${placed.length} · fra 10 ✨`}</Text></View>
+        <View style={styles.hudText}><Text style={[styles.title,{textAlign:'left'}]}>{gardenChapters[gardenChapter].title}</Text><Text style={styles.hudGlow}>✦ {balance(ledger)} Lysglimt</Text><Text style={styles.tabText}>{balance(ledger)<10&&placed.length===0?'Vind kabaler for at optjene Lysglimt til haven':`Dekorationer: ${placed.length} · fra 10 ✦`}</Text></View>
       </View>
       <View style={styles.chapterPicker}>{gardenChapters.map(chapter=>{const unlocked=unlockedChapter(ledger,chapter.id),open=chapterOpen(ledger,chapter.id,placed.some(item=>item.chapter===chapter.id));return <Pressable key={chapter.id} disabled={!unlocked} style={({pressed})=>[styles.chapterChip,gardenChapter===chapter.id&&styles.chapterChipActive,!open&&styles.chapterChipLocked,pressed&&styles.pressed]} onPress={()=>{
         if(!open){openChapter(chapter.id,chapter.title,chapter.price);return;}
-        setGardenChapter(chapter.id);setGardenTool(null);setMovingDecoration(null);setZoom(1);setOffset({x:0,y:0});}}><View pointerEvents="none" style={styles.gloss}/><Text style={[styles.chapterChipText,gardenChapter===chapter.id&&styles.activeText]}>{open?chapter.title:unlocked?`🔓 ${chapter.title} · ${chapter.price} ✨`:`🔒 ${chapter.title} · ${chapter.requiredWins} sejre`}</Text></Pressable>;})}</View>
+        setGardenChapter(chapter.id);setGardenTool(null);setMovingDecoration(null);setZoom(1);setOffset({x:0,y:0});}}><Text style={[styles.chapterChipText,gardenChapter===chapter.id&&styles.activeText]}>{open?chapter.title:unlocked?`${chapter.title} · ${chapter.price} ✦`:`${chapter.title} · ${chapter.requiredWins} sejre`}</Text></Pressable>;})}</View>
       <View style={[styles.miniLauncher,landscape&&styles.landscapeMiniLauncher]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Vis minispil" onPress={()=>setMiniMenuOpen(open=>!open)} style={styles.miniLauncherButton}>
           <Image source={tabs[2].icon} style={{width:38,height:38}} resizeMode="contain"/><Text style={styles.miniLauncherText}>Minispil {miniMenuOpen?'⌃':'⌄'}</Text>
         </Pressable>
         {miniMenuOpen&&<View style={styles.miniLauncherList}>{[
-          {kind:'memory',title:'🌸 Skovens vendespil'},
-          {kind:'glow',title:'✨ Lysglimtjagt'},
-          {kind:'season',title:'🍂 Årstidsquiz'},
-          {kind:'hidden',title:'🔎 Find fem ting'},
+          {kind:'memory',title:'Skovens vendespil'},
+          {kind:'glow',title:'Lysglimtjagt'},
+          {kind:'season',title:'Årstidsquiz'},
+          {kind:'hidden',title:'Find fem ting'},
         ].map(item=><Pressable key={item.kind} style={styles.miniLauncherItem} onPress={()=>{setMiniKind(item.kind as typeof miniKind);setScreen('mini');setMiniMenuOpen(false);}}>
           <Text style={styles.miniLauncherText}>{item.title}</Text>
         </Pressable>)}</View>}
@@ -886,11 +890,11 @@ export default function App() {
           style={[styles.decorButton,gardenTool===i&&styles.selected,special(i)&&!specialDecorationUnlocked(ledger,i)&&styles.lockedDecoration]} onPress={()=>{
             if(special(i)&&!specialDecorationUnlocked(ledger,i)){setMessage(i===3?'Skovven låses op med milepælen "5 kabalesejre" under Opgaver':'Vinterven låses op med milepælen "En blomstrende have · 10" under Opgaver');return;}
             setGardenTool(i);setMovingDecoration(null);}}
-          accessibilityLabel={`Vælg ${d.name}`}>{d.Art?<d.Art width={52} height={52}/>:<Image source={d.image} resizeMode="contain" style={{width:52,height:52}}/>}<Text style={styles.tabText}>{special(i)&&!specialDecorationUnlocked(ledger,i)?'🔒 ':''}{d.name}{d.price?` · ${decorationPrice(d.price,placed.filter(item=>item.kind===i).length)} ✨`:''}</Text></Pressable>)}</ScrollView>
+          accessibilityLabel={`Vælg ${d.name}`}>{d.Art?<d.Art width={52} height={52}/>:<Image source={d.image} resizeMode="contain" style={{width:52,height:52}}/>}<Text style={styles.tabText}>{special(i)&&!specialDecorationUnlocked(ledger,i)?'Låst · ':''}{d.name}{d.price?` · ${decorationPrice(d.price,placed.filter(item=>item.kind===i).length)} ✦`:''}</Text></Pressable>)}</ScrollView>
         </>}
       </View>
     </View> : screen === 'cards' ? <View style={{flex:1}}><ImageBackground source={solitaireTable} resizeMode="cover" style={StyleSheet.absoluteFill}/><ScrollView key={landscape?'cards-landscape':'cards-portrait'} style={styles.board} contentContainerStyle={[styles.boardContent,landscape&&styles.landscapeBoardContent]}>
-      <Text style={[styles.boardTitle,landscape&&styles.landscapeBoardTitle]}>{pat?variants[pat.variant].title:freecellActive?'FreeCell':daily?`Dagens kabale${dayLabel}`:solitaireModes[activeModeIndex(game.drawCount,game.maxPasses)].title}</Text><Text style={styles.boardMeta}>Flytninger: {play.moves}{settings.showClock?` · ⏱ ${clock(seconds.current)} · Point ${points}`:''} · Lysglimt ✨ {balance(ledger)}{!klondikeOff&&game.maxPasses!==null?` · Vendinger tilbage: ${Math.max(0,game.maxPasses-game.passes)}`:''}</Text>
+      <Text style={[styles.boardTitle,landscape&&styles.landscapeBoardTitle]}>{pat?variants[pat.variant].title:freecellActive?'FreeCell':daily?`Dagens kabale${dayLabel}`:solitaireModes[activeModeIndex(game.drawCount,game.maxPasses)].title}</Text><Text style={styles.boardMeta}>Flytninger: {play.moves}{settings.showClock?` · ${clock(seconds.current)} · Point ${points}`:''} · Lysglimt ✦ {balance(ledger)}{!klondikeOff&&game.maxPasses!==null?` · Vendinger tilbage: ${Math.max(0,game.maxPasses-game.passes)}`:''}</Text>
       {pat?<PatienceBoard game={pat} width={boardWidth-12} height={Math.max(260,height-insets.top-navBottom-300)} cardStyle={settings.cardStyle} back={settings.cardBack}
         doubleTap={settings.autoMove&&settings.doubleTap} hintMove={patienceHint} onMove={playPatience} onReject={rejectMove}/>:
       freecellActive?<FreeCellBoard game={freecell} cardWidth={freecellCardWidth} cardHeight={freecellCardWidth*cardHeight/cardWidth} cardStyle={settings.cardStyle} back={settings.cardBack}
@@ -909,7 +913,7 @@ export default function App() {
     {won&&<Confetti width={width} height={height}/>}
     {!klondikeOff&&stuck&&!autoRunning&&stuckSeen!==stuckKey&&<View style={styles.victory}><Text style={styles.victoryText}>Ingen oplagte træk</Text><Text style={styles.victorySubtitle}>Bunken er gennemset, og intet kort kan komme videre.</Text>
       <View style={styles.settingRow}><CozyButton compact secondary label="Fortryd" onPress={undoMove}/><CozyButton compact secondary label="Spil videre" onPress={()=>setStuckSeen(stuckKey)}/><CozyButton compact label="Nyt spil" onPress={()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true)}/></View></View>}
-    {won&&<Animated.View pointerEvents="box-none" style={[styles.victory,{opacity:victoryProgress,transform:[{scale:victoryProgress.interpolate({inputRange:[0,1],outputRange:[0.75,1]})}]}]}><Text style={styles.victoryStars}>✦ ✨ ✦</Text><Text style={styles.victoryText}>Tillykke!</Text><Text style={styles.victorySubtitle}>En vidunderlig kabale er fuldført</Text><Text style={styles.victorySubtitle}>{play.moves} flytninger{seconds.current?` · ${clock(seconds.current)}`:''} · {points} point</Text><Text style={styles.victoryStars}>✨ +{winAmount} Lysglimt ✨</Text><CozyButton wide label="Nyt spil" onPress={newGameOnTable}/></Animated.View>}
+    {won&&<Animated.View pointerEvents="box-none" style={[styles.victory,{opacity:victoryProgress,transform:[{scale:victoryProgress.interpolate({inputRange:[0,1],outputRange:[0.75,1]})}]}]}><Text style={styles.victoryText}>Tillykke!</Text><Text style={styles.victorySubtitle}>En vidunderlig kabale er fuldført</Text><Text style={styles.victorySubtitle}>{play.moves} flytninger{seconds.current?` · ${clock(seconds.current)}`:''} · {points} point</Text><Text style={styles.victoryStars}>+{winAmount} Lysglimt ✦</Text><CozyButton wide label="Nyt spil" onPress={newGameOnTable}/></Animated.View>}
     <View style={[styles.solitaireDock,landscape&&styles.landscapeDock]}>
       <View style={[styles.bottomControls,wideLandscapeDock&&styles.wideBottomControls]}>
       {!klondikeOff&&<View style={[styles.bottomPiles,wideLandscapeDock&&styles.wideBottomPiles]}>
@@ -948,7 +952,7 @@ export default function App() {
           {icon:'⇧',label:'Auto-tøm',disabled:!settings.autoMove||!canAutoFinish(game),onPress:()=>{void playFinish();}},
           {icon:'↻',label:'Nyt spil',disabled:false,onPress:()=>confirmNewGame(()=>startSolitaire(activeModeIndex(game.drawCount,game.maxPasses),true))},
         ]).map(action=><Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} accessibilityHint={klondikeOff?undefined:action.label==='Fortryd'&&game.history.length===0?'Tilgængelig efter dit første træk':action.label==='Auto-tøm'&&!canAutoFinish(game)?'Tilgængelig når resten af kabalen kan afsluttes automatisk':undefined} accessibilityState={{disabled:action.disabled||autoRunning}} disabled={action.disabled||autoRunning} onPress={action.onPress}
-          style={({pressed})=>[styles.iconAction,action.disabled&&styles.iconActionDisabled,pressed&&styles.pressed]}><View pointerEvents="none" style={styles.gloss}/><Text style={styles.iconActionGlyph}>{action.icon}</Text><Text style={styles.iconActionLabel}>{action.label}</Text></Pressable>)}
+          style={({pressed})=>[styles.iconAction,action.disabled&&styles.iconActionDisabled,pressed&&styles.pressed]}><Text style={styles.iconActionGlyph}>{action.icon}</Text><Text style={styles.iconActionLabel}>{action.label}</Text></Pressable>)}
       </View>
       </View>
       {!!message&&<Animated.View style={[styles.feedbackMessage,invalidFeedback>0&&['Ulovligt træk','Slip kortet på en bunke','Ingen lovlig plads til dette kort','Ingen flere kort at trække','Bunken kan ikke vendes flere gange'].includes(message)&&styles.invalidMessage,
@@ -957,28 +961,28 @@ export default function App() {
       </Animated.View>}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.modePicker}>
         <Pressable accessibilityRole="button" accessibilityState={{selected:daily}} disabled={autoRunning} style={({pressed})=>[styles.modeButton,daily&&styles.modeButtonActive,pressed&&styles.pressed]} onPress={()=>confirmNewGame(()=>startSolitaire(0,true,new Date()))}>
-          <View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,daily&&styles.activeText]}>📅 Dagens kabale</Text>
+          <Text style={[styles.modeText,daily&&styles.activeText]}>Dagens kabale</Text>
           <Text style={[styles.modeSmall,daily&&styles.activeText]}>{stats.dailyWins.includes(today)?'✓ Løst i dag':'Ny hver dag'}</Text>
         </Pressable>
         {solitaireModes.map((mode,index)=>{const unlocked=modeUnlocked(ledger,index);const selected=!daily&&!klondikeOff&&index===activeModeIndex(game.drawCount,game.maxPasses);return <Pressable key={mode.id} accessibilityRole="button" accessibilityState={{disabled:!unlocked,selected}} disabled={!unlocked||autoRunning} style={({pressed})=>[styles.modeButton,selected&&styles.modeButtonActive,!unlocked&&styles.modeButtonLocked,pressed&&styles.pressed]} onPress={()=>confirmNewGame(()=>{if(index<2)setSettings(current=>({...current,drawPreference:index===1?3:1}));startSolitaire(index);})}>
-          <View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,selected&&styles.activeText]}>{unlocked?mode.title:`🔒 ${mode.title}`}</Text>
+          <Text style={[styles.modeText,selected&&styles.activeText]}>{unlocked?mode.title:mode.title}</Text>
           <Text style={[styles.modeSmall,selected&&styles.activeText]}>{unlocked?mode.description:`${totalSolitaireWins(ledger)}/5 sejre`}</Text>
         </Pressable>;})}
         <Pressable accessibilityRole="button" accessibilityState={{selected:freecellActive&&!pat}} disabled={autoRunning} style={({pressed})=>[styles.modeButton,freecellActive&&styles.modeButtonActive,pressed&&styles.pressed]} onPress={()=>confirmNewGame(startFreeCell)}>
-          <View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,freecellActive&&styles.activeText]}>FreeCell</Text>
+          <Text style={[styles.modeText,freecellActive&&styles.activeText]}>FreeCell</Text>
           <Text style={[styles.modeSmall,freecellActive&&styles.activeText]}>Fire frie celler, alle kort synlige</Text>
         </Pressable>
         {variantIds.map(id=>{const selected=pat?.variant===id;return <Pressable key={id} accessibilityRole="button" accessibilityState={{selected}} disabled={autoRunning} style={({pressed})=>[styles.modeButton,selected&&styles.modeButtonActive,pressed&&styles.pressed]} onPress={()=>selected?undefined:confirmNewGame(()=>openPatience(id))}>
-          <View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,selected&&styles.activeText]}>{variants[id].title}</Text>
+          <Text style={[styles.modeText,selected&&styles.activeText]}>{variants[id].title}</Text>
           <Text style={[styles.modeSmall,selected&&styles.activeText]}>{variants[id].blurb}</Text>
         </Pressable>;})}
       </ScrollView>
     </View>{autoRunning&&<Pressable accessibilityLabel="Spring animation over" onPress={()=>{skipFinish.current=true;}} style={StyleSheet.absoluteFill}/>}</View> : screen==='mini' ? <ImageBackground source={gardenIllustrations[actualSeason]} resizeMode="cover" style={{flex:1}}>
       <ScrollView style={styles.board} contentContainerStyle={{paddingHorizontal:landscape?8:10,paddingBottom:24,paddingTop:landscape?12:62,alignItems:'center'}}>
         <View style={[styles.illustratedPanel,{width:'100%',maxWidth:landscape?540:390}]}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.miniTabs}>{[{id:'memory',label:'Vendespil'},{id:'glow',label:'Lysglimtjagt'},{id:'season',label:'Årstidsquiz'},{id:'hidden',label:'Find 5 ting'}].map(item=><Pressable key={item.id} onPress={()=>setMiniKind(item.id as typeof miniKind)} style={({pressed})=>[styles.miniTab,miniKind===item.id&&styles.miniTabActive,pressed&&styles.pressed]}><View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,miniKind===item.id&&styles.activeText]}>{item.label}</Text></Pressable>)}</ScrollView>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.miniTabs}>{[{id:'memory',label:'Vendespil'},{id:'glow',label:'Lysglimtjagt'},{id:'season',label:'Årstidsquiz'},{id:'hidden',label:'Find 5 ting'}].map(item=><Pressable key={item.id} onPress={()=>setMiniKind(item.id as typeof miniKind)} style={({pressed})=>[styles.miniTab,miniKind===item.id&&styles.miniTabActive,pressed&&styles.pressed]}><Text style={[styles.modeText,miniKind===item.id&&styles.activeText]}>{item.label}</Text></Pressable>)}</ScrollView>
           {miniKind==='memory'?<MemoryBoard game={memory} onFlip={flipMemory} landscape={landscape} onNew={()=>setMemory(current=>newMemoryGame(Math.max(Date.now(),current.round+1),nextMemoryLevel(current)))}/>:
-          miniKind==='glow'?<View style={styles.miniGameContent}><Text style={styles.title}>✨ Lysglimtjagt</Text><Text style={styles.panelCaption}>Niveau {glowLevel} af 4 · Kig grundigt efter fem Lysglimt i skoven</Text><ImageBackground source={gardenIllustrations[actualSeason]} resizeMode="cover" imageStyle={{borderRadius:18}} style={styles.glowForest}>
+          miniKind==='glow'?<View style={styles.miniGameContent}><Text style={styles.title}>Lysglimtjagt</Text><Text style={styles.panelCaption}>Niveau {glowLevel} af 4 · Kig grundigt efter fem Lysglimt i skoven</Text><ImageBackground source={gardenIllustrations[actualSeason]} resizeMode="cover" imageStyle={{borderRadius:18}} style={styles.glowForest}>
             {glowPositions(glowRound,glowLevel).map((position,index)=>{
               const found=glowFound.includes(index);
               const tried=glowTried.includes(index);
@@ -988,7 +992,7 @@ export default function App() {
               </Pressable>;
             })}
           </ImageBackground><Text style={styles.panelCaption}>{glowFound.length}/5 fundet {glowFound.length===5?'· +5 Lysglimt!':''}</Text><CozyButton wide label={glowFound.length===5&&glowLevel<4?'Næste niveau':'Ny jagt'} onPress={()=>{if(glowFound.length===5)setGlowLevel(previous=>Math.min(4,previous+1));setGlowRound(Math.max(Date.now(),glowRound+1));setGlowFound([]);setGlowTried([]);}}/></View>:
-          miniKind==='season'?<View style={styles.miniGameContent}><Text style={styles.title}>🍂 Årstidsquiz</Text><Text style={styles.panelCaption}>Svar rigtigt tre gange i træk · {Math.min(3,seasonStreak)}/3</Text><Text style={styles.panelCaption}>{seasonQuestion(seasonRound).question}</Text>{seasonQuestion(seasonRound).answers.map((option,index)=><CozyButton key={option} wide secondary={seasonAnswer!==index} disabled={seasonAnswer!==null} label={option} onPress={()=>answerSeason(index)}/>)}{seasonAnswer!==null&&<Text style={styles.panelCaption}>{seasonAnswer===seasonQuestion(seasonRound).correct?(seasonStreak>=3?'Tre rigtige! +5 Lysglimt ✨':'Rigtigt! Fortsæt din stime 🌿'):`Ikke helt — det rigtige svar er ${seasonQuestion(seasonRound).answers[seasonQuestion(seasonRound).correct]}. Din stime starter forfra 🌿`}</Text>}</View>:
+          miniKind==='season'?<View style={styles.miniGameContent}><Text style={styles.title}>Årstidsquiz</Text><Text style={styles.panelCaption}>Svar rigtigt tre gange i træk · {Math.min(3,seasonStreak)}/3</Text><Text style={styles.panelCaption}>{seasonQuestion(seasonRound).question}</Text>{seasonQuestion(seasonRound).answers.map((option,index)=><CozyButton key={option} wide secondary={seasonAnswer!==index} disabled={seasonAnswer!==null} label={option} onPress={()=>answerSeason(index)}/>)}{seasonAnswer!==null&&<Text style={styles.panelCaption}>{seasonAnswer===seasonQuestion(seasonRound).correct?(seasonStreak>=3?'Tre rigtige! +5 Lysglimt ✦':'Rigtigt! Fortsæt din stime'):`Ikke helt — det rigtige svar er ${seasonQuestion(seasonRound).answers[seasonQuestion(seasonRound).correct]}. Din stime starter forfra`}</Text>}</View>:
           <View style={styles.miniGameContent}><Text style={styles.panelCaption}>Find fem ting åbnes i fuld skærm.</Text></View>}
         </View>
       </ScrollView></ImageBackground> :
@@ -996,28 +1000,20 @@ export default function App() {
         <View style={[styles.illustratedPanel,styles.settingsPanel]}>
         <Image source={cozyAppLogo} accessibilityLabel="Cozy Solitaire logo" style={styles.brandIcon}/>
         <Text style={styles.brandTitle}>Cozy Solitaire</Text>
-        <Text style={styles.title}>Indstillinger</Text><Text style={styles.panelCaption}>Vælg havens årstid 🌷</Text>
-        {(['auto','spring','summer','autumn','winter'] as Season[]).map(value=><CozyButton
-          key={value} wide secondary={value!==season} label={`${value===season?'✓ ':''}${{auto:'Automatisk',spring:'Forår',summer:'Sommer',autumn:'Efterår',winter:'Vinter'}[value]}`}
-          onPress={()=>setSettings(current=>({...current,season:value}))}/>)}
-        <Text style={styles.title}>Kabaleindstillinger 🃏</Text>
+        <Text style={styles.title}>Indstillinger</Text><Text style={styles.panelCaption}>Havens årstid</Text>
+        <Segmented<Season> value={season} onChange={value=>setSettings(current=>({...current,season:value}))}
+          options={[{id:'auto',label:'Auto'},{id:'spring',label:'Forår'},{id:'summer',label:'Sommer'},{id:'autumn',label:'Efterår'},{id:'winter',label:'Vinter'}]}/>
+        <Text style={styles.title}>Kabale</Text>
         <Text style={styles.panelCaption}>Kortenes udseende (ændres med det samme)</Text>
-        <View style={styles.settingRow}>
-          <CozyButton label="Illustreret" compact secondary={settings.cardStyle!=='illustrated'} onPress={()=>setSettings(current=>({...current,cardStyle:'illustrated'}))}/>
-          <CozyButton label="Klassisk" compact secondary={settings.cardStyle!=='classic'} onPress={()=>setSettings(current=>({...current,cardStyle:'classic'}))}/>
-        </View>
-        <Text style={styles.panelCaption}>Dobbelttryk for automatisk flytning{settings.autoMove?'':' (kræver automatisk flytning nedenfor)'}</Text>
-        <CozyButton wide label={settings.doubleTap?'✓ Aktiveret':'Deaktiveret'} secondary={!settings.doubleTap} disabled={!settings.autoMove} onPress={()=>setSettings(current=>({...current,doubleTap:!current.doubleTap}))}/>
+        <Segmented value={settings.cardStyle} onChange={value=>setSettings(current=>({...current,cardStyle:value}))} options={[{id:'illustrated',label:'Illustreret'},{id:'classic',label:'Klassisk'}] as const}/>
+        <Toggle label={`Dobbelttryk flytter kortet${settings.autoMove?'':' (kræver automatisk flytning)'}`} value={settings.doubleTap} disabled={!settings.autoMove} onChange={value=>setSettings(current=>({...current,doubleTap:value}))}/>
         <Text style={styles.panelCaption}>Træk ét eller tre kort i næste nye spil (standard: tre)</Text>
-        <View style={styles.settingRow}>
-          <CozyButton label="Ét kort" compact secondary={settings.drawPreference!==1} onPress={()=>setSettings(current=>({...current,drawPreference:1}))}/>
-          <CozyButton label="Tre kort" compact secondary={settings.drawPreference!==3} onPress={()=>setSettings(current=>({...current,drawPreference:3}))}/>
-        </View>
+        <Segmented value={settings.drawPreference} onChange={value=>setSettings(current=>({...current,drawPreference:value}))} options={[{id:1,label:'Ét kort'},{id:3,label:'Tre kort'}] as const}/>
         <Text style={styles.panelCaption}>Begge trækmåder er altid tilgængelige. Valget bruges i næste nye spil. Fem sejre låser Udfordring op.</Text>
         <Text style={styles.panelCaption}>Kortstørrelse</Text>
-        <View style={styles.settingRow}>{([{id:'small',label:'Lille'},{id:'normal',label:'Normal'},{id:'large',label:'Stor'}] as const).map(option=><CozyButton key={option.id} compact label={option.label} secondary={settings.cardSize!==option.id} onPress={()=>setSettings(current=>({...current,cardSize:option.id}))}/>)}</View>
+        <Segmented value={settings.cardSize} onChange={value=>setSettings(current=>({...current,cardSize:value}))} options={[{id:'small',label:'Lille'},{id:'normal',label:'Normal'},{id:'large',label:'Stor'}] as const}/>
         <Text style={styles.panelCaption}>Kortbagside</Text>
-        <View style={styles.settingRow}>{([{id:'floral',label:'Blomster'},{id:'autumn',label:'Efterår'},{id:'winter',label:'Vinter'}] as const).map(option=>{const unlocked=cardBackUnlocked(ledger,option.id);return <Pressable key={option.id} disabled={!unlocked} onPress={()=>setSettings(current=>({...current,cardBack:option.id}))} style={[styles.backChoice,settings.cardBack===option.id&&styles.backChoiceActive,!unlocked&&{opacity:0.48}]}><CardBack width={46} height={66} back={option.id}/><Text style={styles.modeText}>{unlocked?option.label:`🔒 ${option.label}`}</Text></Pressable>;})}</View>
+        <View style={styles.settingRow}>{([{id:'floral',label:'Blomster'},{id:'autumn',label:'Efterår'},{id:'winter',label:'Vinter'}] as const).map(option=>{const unlocked=cardBackUnlocked(ledger,option.id);return <Pressable key={option.id} disabled={!unlocked} onPress={()=>setSettings(current=>({...current,cardBack:option.id}))} style={[styles.backChoice,settings.cardBack===option.id&&styles.backChoiceActive,!unlocked&&{opacity:0.48}]}><CardBack width={46} height={66} back={option.id}/><Text style={styles.modeText}>{unlocked?option.label:`${option.label} · låst`}</Text></Pressable>;})}</View>
         <Text style={styles.panelCaption}>Vind 2 kabaler for Efterår og 5 for Vinter · {totalSolitaireWins(ledger)} sejre</Text>
         <View style={styles.settingRow}>{shopBacks.map(option=>{const owned=cardBackUnlocked(ledger,option.id),price=cardBackPrices[option.id];return <Pressable key={option.id} onPress={()=>{
           if(owned){setSettings(current=>({...current,cardBack:option.id}));return;}
@@ -1025,35 +1021,29 @@ export default function App() {
           const buy=()=>{setLedger(previous=>record(previous,{id:`shop-back-${option.id}`,type:'spend',amount:price,reason:'Kortbagside'}));setSettings(current=>({...current,cardBack:option.id}));feedback('coin');};
           // Alert buttons do nothing on web, where the app is only used for testing.
           if(Platform.OS==='web')buy();else Alert.alert(`Køb ${option.label}?`,`Prisen er ${price} Lysglimt.`,[{text:'Fortryd',style:'cancel'},{text:'Køb',onPress:buy}]);
-        }} style={[styles.backChoice,settings.cardBack===option.id&&styles.backChoiceActive]}><CardBack width={46} height={66} back={option.id}/><Text style={styles.modeText}>{owned?option.label:`${price} ✨`}</Text></Pressable>;})}</View>
-        <Text style={styles.panelCaption}>Køb flere bagsider for Lysglimt · du har {balance(ledger)} ✨</Text>
-        <Text style={styles.panelCaption}>Lyd og vibration</Text>
-        <View style={styles.settingRow}>
-          <CozyButton compact label={settings.sound?'✓ Lyd':'Lyd fra'} secondary={!settings.sound} onPress={()=>setSettings(current=>({...current,sound:!current.sound}))}/>
-          <CozyButton compact label={settings.haptics?'✓ Vibration':'Vibration fra'} secondary={!settings.haptics} onPress={()=>setSettings(current=>({...current,haptics:!current.haptics}))}/>
-        </View>
+        }} style={[styles.backChoice,settings.cardBack===option.id&&styles.backChoiceActive]}><CardBack width={46} height={66} back={option.id}/><Text style={styles.modeText}>{owned?option.label:`${price} ✦`}</Text></Pressable>;})}</View>
+        <Text style={styles.panelCaption}>Køb flere bagsider for Lysglimt · du har {balance(ledger)} ✦</Text>
+                <Toggle label="Lyd" value={settings.sound} onChange={value=>setSettings(current=>({...current,sound:value}))}/>
+        <Toggle label="Vibration" value={settings.haptics} onChange={value=>setSettings(current=>({...current,haptics:value}))}/>
         <Text style={styles.panelCaption}>Sværhedsgrad (gælder fra næste nye spil). Alle spil kan løses.</Text>
-        <View style={styles.settingRow}>{([{id:'easy',label:'Let'},{id:'normal',label:'Normal'},{id:'hard',label:'Svær'}] as const).map(option=><CozyButton key={option.id} compact label={option.label} secondary={settings.difficulty!==option.id} onPress={()=>setSettings(current=>({...current,difficulty:option.id}))}/>)}</View>
-        <Text style={styles.info}>Let: kan vindes uden planlægning (+15 ✨). Normal: blandet. Svær: kræver planlægning (+30 ✨).</Text>
-        <Text style={styles.panelCaption}>Vis tid og point under spillet</Text>
-        <CozyButton wide label={settings.showClock?'✓ Vises':'Skjult'} secondary={!settings.showClock} onPress={()=>setSettings(current=>({...current,showClock:!current.showClock}))}/>
-        <Text style={styles.panelCaption}>Vis næste træk efter 4-5 sekunders pause (gratis)</Text>
-        <CozyButton wide label={settings.autoHints?'✓ Aktiveret':'Deaktiveret'} secondary={!settings.autoHints} onPress={()=>setSettings(current=>({...current,autoHints:!current.autoHints}))}/>
+        <Segmented value={settings.difficulty} onChange={value=>setSettings(current=>({...current,difficulty:value}))} options={[{id:'easy',label:'Let'},{id:'normal',label:'Normal'},{id:'hard',label:'Svær'}] as const}/>
+        <Text style={styles.info}>Let: kan vindes uden planlægning (+15 ✦). Normal: blandet. Svær: kræver planlægning (+30 ✦).</Text>
+        <Toggle label="Vis tid og point under spillet" value={settings.showClock} onChange={value=>setSettings(current=>({...current,showClock:value}))}/>
+        <Toggle label="Vis næste træk efter 4-5 sekunders pause" value={settings.autoHints} onChange={value=>setSettings(current=>({...current,autoHints:value}))}/>
         <Text style={styles.panelCaption}>Animationshastighed</Text>
-        <View style={styles.settingRow}>{([{id:'calm',label:'Rolig'},{id:'normal',label:'Normal'},{id:'fast',label:'Hurtig'}] as const).map(option=><CozyButton key={option.id} compact label={option.label} secondary={settings.animationSpeed!==option.id} onPress={()=>setSettings(current=>({...current,animationSpeed:option.id}))}/>)}</View>
-        <Text style={styles.panelCaption}>Automatisk flytning og automatisk tømning</Text>
-        <CozyButton wide label={settings.autoMove?'✓ Tilladt':'Slået fra'} secondary={!settings.autoMove} onPress={()=>setSettings(current=>({...current,autoMove:!current.autoMove}))}/>
+        <Segmented value={settings.animationSpeed} onChange={value=>setSettings(current=>({...current,animationSpeed:value}))} options={[{id:'calm',label:'Rolig'},{id:'normal',label:'Normal'},{id:'fast',label:'Hurtig'}] as const}/>
+        <Toggle label="Automatisk flytning og tømning" value={settings.autoMove} onChange={value=>setSettings(current=>({...current,autoMove:value}))}/>
         <Text style={styles.info}>Gratis hygge – ingen reklamer og ingen køb.</Text>
         <CozyButton label="Vis introduktion" wide secondary onPress={()=>setSettings(current=>({...current,introSeen:false}))}/>
         <CozyButton label="Søg efter opdatering" wide secondary onPress={()=>{void checkForCozyUpdate(true);}}/>
         </View>
       </ScrollView></ImageBackground>:<ImageBackground source={gardenIllustrations[actualSeason]} resizeMode="cover" style={{flex:1}}><ScrollView style={styles.board} contentContainerStyle={styles.questList}>
-        <View style={styles.sectionHeader}><Text style={styles.title}>📜 Hyggelige opgaver ✨</Text><Text style={styles.panelCaption}>Løs opgaver i dit eget tempo, og optjen Lysglimt</Text></View>
-        <View style={styles.questTabs}>{([{id:'daily',label:'I dag 🌷'},{id:'weekly',label:'Denne uge 🍃'},{id:'milestone',label:'Milepæle 🏆'},{id:'stats',label:'Statistik 📊'}] as const).map(tab=><Pressable key={tab.id} onPress={()=>setQuestCategory(tab.id)} style={({pressed})=>[styles.questTab,questCategory===tab.id&&styles.questTabActive,pressed&&styles.pressed]}><View pointerEvents="none" style={styles.gloss}/><Text style={[styles.modeText,questCategory===tab.id&&styles.activeText]}>{tab.label}</Text></Pressable>)}</View>
+        <View style={styles.sectionHeader}><Text style={styles.title}>Hyggelige opgaver</Text><Text style={styles.panelCaption}>Løs opgaver i dit eget tempo, og optjen Lysglimt</Text></View>
+        <View style={styles.questTabs}>{([{id:'daily',label:'I dag'},{id:'weekly',label:'Denne uge'},{id:'milestone',label:'Milepæle'},{id:'stats',label:'Statistik'}] as const).map(tab=><Pressable key={tab.id} onPress={()=>setQuestCategory(tab.id)} style={({pressed})=>[styles.questTab,questCategory===tab.id&&styles.questTabActive,pressed&&styles.pressed]}><Text style={[styles.modeText,questCategory===tab.id&&styles.activeText]}>{tab.label}</Text></Pressable>)}</View>
         {quests(ledger,placed.length,questEvents).filter(q=>q.category===questCategory).map(q=><View key={q.id} style={styles.quest}>
           <View style={styles.questInner}><Text style={styles.questTitle}>{q.title}</Text><Text style={styles.info}>{q.description}</Text>
             <View style={styles.questProgress}><View style={[styles.questProgressFill,{width:`${Math.min(100,q.progress/q.target*100)}%`}]}/></View>
-            <Text style={styles.questStatus}>{q.claimed?'✓ Indløst':q.complete?'✨ Klar til belønning':`${Math.min(q.progress,q.target)}/${q.target}`} · +{q.reward} ✨</Text>
+            <Text style={styles.questStatus}>{q.claimed?'✓ Indløst':q.complete?'Klar til belønning':`${Math.min(q.progress,q.target)}/${q.target}`} · +{q.reward} ✦</Text>
             {q.complete&&!q.claimed&&<CozyButton label="Hent belønning" wide onPress={()=>claimQuest(q.id,q.reward)}/>}</View>
         </View>)}
         {questCategory==='stats'&&(()=>{
@@ -1064,13 +1054,13 @@ export default function App() {
             <View style={styles.statGrid}>{[['Spillet',stats.played],['Vundet',stats.won],['Vinderandel',stats.played?`${Math.round(stats.won/stats.played*100)} %`:'–'],
               ['Sejre i træk',stats.streak],['Bedste række',stats.bestStreak],['Bedste tid',stats.bestSeconds===null?'–':clock(stats.bestSeconds)],['Færrest træk',stats.bestMoves??'–'],['Bedste score',stats.bestScore??'–']].map(([label,value])=>
               <View key={label} style={styles.statCell}><Text style={styles.statValue}>{value}</Text><Text style={styles.info}>{label}</Text></View>)}</View></View></View>
-          <View style={styles.quest}><View style={styles.questInner}><Text style={styles.questTitle}>📅 Dagens kabale · {now.toLocaleDateString('da-DK',{month:'long'})}</Text>
+          <View style={styles.quest}><View style={styles.questInner}><Text style={styles.questTitle}>Dagens kabale · {now.toLocaleDateString('da-DK',{month:'long'})}</Text>
             <View style={styles.statGrid}>{Array.from({length:lead+days},(_,i)=>{const day=i-lead+1,solved=day>0&&stats.dailyWins.includes(key(day));
               return <Pressable key={i} disabled={day<1||day>now.getDate()} accessibilityRole="button" accessibilityLabel={`Spil kabalen fra ${day}.`}
                 onPress={()=>confirmNewGame(()=>{startSolitaire(0,true,new Date(year,month,day));setScreen('cards');})}
                 style={({pressed})=>[styles.dayCell,solved&&styles.daySolved,day===now.getDate()&&styles.dayToday,pressed&&styles.pressed]}>{day>0&&<Text style={styles.modeText}>{solved?'✓':day}</Text>}</Pressable>;})}</View>
             <Text style={styles.info}>{stats.dailyWins.length} dage løst i alt · {dailyStreak(stats.dailyWins,today)-(stats.dailyWins.includes(today)?0:1)} dage i træk · tryk på en tidligere dag for at spille den</Text>
-            <Text style={styles.info}>Dagens kabale giver +10 ✨ ekstra pr. dag i træk (op til +50)</Text>
+            <Text style={styles.info}>Dagens kabale giver +10 ✦ ekstra pr. dag i træk (op til +50)</Text>
             <CozyButton wide label={stats.dailyWins.includes(today)?'Spil dagens kabale igen':'Spil dagens kabale'} onPress={()=>confirmNewGame(()=>{startSolitaire(0,true,new Date());setScreen('cards');})}/></View></View></>;
         })()}
       </ScrollView></ImageBackground>}
@@ -1092,14 +1082,14 @@ export default function App() {
       </View>
       <View style={[styles.hiddenFullscreenTop,{top:insets.top+8,left:insets.left+8,right:insets.right+8}]}>
         <View style={styles.hiddenFullscreenHeader}><Pressable accessibilityRole="button" accessibilityLabel="Tilbage til minispil" onPress={()=>setMiniKind('memory')} style={styles.hiddenFullscreenButton}><Text style={styles.hiddenFullscreenButtonText}>← Tilbage</Text></Pressable>
-        <View style={styles.hiddenRoomPicker}>{Array.from({length:hiddenRoomCount},(_,index)=>index+1).map(room=><Pressable key={room} disabled={room>hiddenUnlockedRoom} onPress={()=>{setHiddenRoom(room);setHiddenRound(previous=>Math.max(Date.now(),previous+1));setHiddenFound([]);changeHiddenZoom(1);}} style={[styles.hiddenRoomTab,hiddenRoom===room&&styles.hiddenRoomTabActive,room>hiddenUnlockedRoom&&{opacity:0.45}]}><Text style={styles.modeText}>{room>hiddenUnlockedRoom?'🔒 ':''}{room===1?'Stue':room===2?'Drivhus':'Bageri'}</Text></Pressable>)}</View></View>
+        <View style={styles.hiddenRoomPicker}>{Array.from({length:hiddenRoomCount},(_,index)=>index+1).map(room=><Pressable key={room} disabled={room>hiddenUnlockedRoom} onPress={()=>{setHiddenRoom(room);setHiddenRound(previous=>Math.max(Date.now(),previous+1));setHiddenFound([]);changeHiddenZoom(1);}} style={[styles.hiddenRoomTab,hiddenRoom===room&&styles.hiddenRoomTabActive,room>hiddenUnlockedRoom&&{opacity:0.45}]}><Text style={styles.modeText}>{room>hiddenUnlockedRoom?'Låst · ':''}{room===1?'Stue':room===2?'Drivhus':'Bageri'}</Text></Pressable>)}</View></View>
         <View style={styles.hiddenChecklist}>{hiddenTargetIds(hiddenRound,hiddenRoom).map(id=><Text key={id} style={[styles.hiddenListItem,hiddenFound.includes(id)&&styles.hiddenListFound]}>{hiddenFound.includes(id)?'✓ ':'○ '}{hiddenRoomObjects(hiddenRoom)[id].name}</Text>)}</View>
       </View>
-      <View style={[styles.hiddenFullscreenBottom,{bottom:insets.bottom+8,left:insets.left+8,right:insets.right+8}]}><View style={styles.hiddenZoomControls}><Pressable accessibilityRole="button" accessibilityLabel="Zoom ud" style={styles.hiddenZoomButton} onPress={()=>changeHiddenZoom(hiddenZoom-0.5)}><Text style={styles.hiddenZoomGlyph}>−</Text></Pressable><Text style={styles.hiddenFullscreenHint}>{hiddenFound.length}/5 fundet · {Math.round(hiddenZoom*100)} %{hiddenFound.length===5?' · +5 Lysglimt ✨':''}</Text><Pressable accessibilityRole="button" accessibilityLabel="Zoom ind" style={styles.hiddenZoomButton} onPress={()=>changeHiddenZoom(hiddenZoom+0.5)}><Text style={styles.hiddenZoomGlyph}>+</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Ny jagt" style={styles.hiddenFullscreenButton} onPress={()=>{if(hiddenFound.length===5&&hiddenRoom<hiddenRoomCount)setHiddenRoom(previous=>previous+1);setHiddenRound(previous=>Math.max(Date.now(),previous+1));setHiddenFound([]);changeHiddenZoom(1);}}><Text style={styles.hiddenFullscreenButtonText}>{hiddenFound.length===5&&hiddenRoom<hiddenRoomCount?'Næste rum':'Ny jagt'}</Text></Pressable></View></View>
+      <View style={[styles.hiddenFullscreenBottom,{bottom:insets.bottom+8,left:insets.left+8,right:insets.right+8}]}><View style={styles.hiddenZoomControls}><Pressable accessibilityRole="button" accessibilityLabel="Zoom ud" style={styles.hiddenZoomButton} onPress={()=>changeHiddenZoom(hiddenZoom-0.5)}><Text style={styles.hiddenZoomGlyph}>−</Text></Pressable><Text style={styles.hiddenFullscreenHint}>{hiddenFound.length}/5 fundet · {Math.round(hiddenZoom*100)} %{hiddenFound.length===5?' · +5 Lysglimt ✦':''}</Text><Pressable accessibilityRole="button" accessibilityLabel="Zoom ind" style={styles.hiddenZoomButton} onPress={()=>changeHiddenZoom(hiddenZoom+0.5)}><Text style={styles.hiddenZoomGlyph}>+</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Ny jagt" style={styles.hiddenFullscreenButton} onPress={()=>{if(hiddenFound.length===5&&hiddenRoom<hiddenRoomCount)setHiddenRoom(previous=>previous+1);setHiddenRound(previous=>Math.max(Date.now(),previous+1));setHiddenFound([]);changeHiddenZoom(1);}}><Text style={styles.hiddenFullscreenButtonText}>{hiddenFound.length===5&&hiddenRoom<hiddenRoomCount?'Næste rum':'Ny jagt'}</Text></Pressable></View></View>
     </View>}
     {settingsLoaded&&!settings.introSeen&&<Intro onDone={()=>setSettings(current=>({...current,introSeen:true}))}/>}
     {dailyCelebration&&<View pointerEvents="none" style={styles.bonusOverlay}>
-      <Animated.View style={{transform:[{scale:celebrationScale}],alignItems:'center'}}><Text style={styles.bonusStar}>⭐ ✨ ⭐</Text><Text style={styles.bonusCaption}>Dagens opgaver fuldført!</Text><Text style={styles.bonusCaption}>+20 Lysglimt ✨</Text></Animated.View>
+      <Animated.View style={{transform:[{scale:celebrationScale}],alignItems:'center'}}><Text style={styles.bonusCaption}>Dagens opgaver fuldført!</Text><Text style={styles.bonusCaption}>+20 Lysglimt ✦</Text></Animated.View>
     </View>}
     <View ref={view=>{effectSurface.current=view;}} pointerEvents="none" style={StyleSheet.absoluteFill}>
       {flight&&(()=>{
@@ -1153,8 +1143,8 @@ export default function App() {
     </Pressable>}
     <View style={[styles.nav,{height:78+navBottom,paddingBottom:navBottom},landscape&&styles.landscapeNav,landscape&&{width:92+insets.right,paddingRight:insets.right}]}>{tabs.map(tab=><Pressable key={tab.id} accessibilityRole="tab" disabled={autoRunning}
       accessibilityState={{selected:screen===tab.id,disabled:autoRunning}} onPress={()=>{stopVisualCue();setScreen(tab.id);setChosen(null);setMessage('');}}
-      style={[styles.tab,landscape&&styles.landscapeTab]}><View style={screen===tab.id?styles.activeIcon:styles.inactiveIcon}><Image source={tab.icon} resizeMode="contain" style={styles.tabIcon}/>{tab.id==='quests'&&claimable>0&&<View style={styles.tabBadge}><Text style={styles.tabBadgeText}>{claimable}</Text></View>}</View>
-      <Text style={[styles.tabText,screen===tab.id&&styles.activeLabel]}>{tab.label}</Text></Pressable>)}</View>
+      style={[styles.tab,landscape&&styles.landscapeTab,screen===tab.id&&styles.navActive]}><View style={screen===tab.id?styles.activeIcon:styles.inactiveIcon}><Image source={tab.icon} resizeMode="contain" style={styles.tabIcon}/>{tab.id==='quests'&&claimable>0&&<View style={styles.tabBadge}><Text style={styles.tabBadgeText}>{claimable}</Text></View>}</View>
+      <Text style={[styles.navText,screen===tab.id&&styles.activeLabel]}>{tab.label}</Text></Pressable>)}</View>
   </ImageBackground>;
 }
 
@@ -1168,126 +1158,155 @@ const styles=StyleSheet.create({
   landscapePiles:{marginTop:7},
   landscapeBoardContent:{paddingTop:2,paddingBottom:4},
   landscapeBoardTitle:{fontSize:19},
-  landscapeNav:{width:92,height:'100%',flexDirection:'column',paddingBottom:0,paddingHorizontal:3,borderTopWidth:0,borderLeftWidth:4,borderLeftColor:'#d5a14c'},
+  landscapeNav:{width:92,height:'100%',flexDirection:'column',paddingBottom:0,paddingHorizontal:3,borderTopWidth:0,borderLeftWidth:3,borderLeftColor:color.woodEdge},
   landscapeTab:{width:'100%',flex:1,paddingTop:0,gap:0},
   landscapeMiniLauncher:{top:12,right:110},
   chapterPicker:{position:'absolute',top:116,left:10,gap:4,zIndex:12,maxWidth:230,alignItems:'flex-start'},
-  chapterChip:{borderColor:'#f0b22e',borderWidth:2.5,borderBottomWidth:4.5,borderBottomColor:'#c27f12',backgroundColor:'#fff5d8',shadowColor:'#3b2a0c',shadowOpacity:0.3,shadowRadius:3,shadowOffset:{width:0,height:2},elevation:4,overflow:'hidden',borderRadius:14,paddingHorizontal:11,paddingVertical:8},
-  chapterChipActive:{backgroundColor:'#2c93de',borderColor:'#f7c742',borderBottomColor:'#b97a0f'},
+  chapterChip:{...shape.chip,paddingHorizontal:11,paddingVertical:8},
+  chapterChipActive:{...shape.chipActive},
   chapterChipLocked:{opacity:0.72},
-  chapterChipText:{color:'#5a3e16',fontSize:12,fontWeight:'900'},
+  chapterChipText:{...shape.chipText},
   lockedDecoration:{opacity:0.45},
   miniLauncher:{position:'absolute',top:118,right:16,zIndex:20,alignItems:'flex-end'},
-  miniLauncherButton:{flexDirection:'row',alignItems:'center',gap:5,backgroundColor:'#fff1cff5',borderColor:'#ddad57',borderWidth:3,borderRadius:18,padding:5,elevation:9},
-  miniLauncherText:{color:'#285563',fontSize:13,fontWeight:'900'},
-  miniLauncherList:{marginTop:5,backgroundColor:'#fff1cff9',borderColor:'#ddad57',borderWidth:3,borderRadius:16,padding:5,gap:4,elevation:10},
-  miniLauncherItem:{paddingVertical:8,paddingHorizontal:12,backgroundColor:'#ffebbe',borderRadius:12},
+  miniLauncherButton:{...shape.chip,flexDirection:'row',alignItems:'center',gap:5,padding:4,paddingRight:10},
+  miniLauncherText:{...shape.chipText,fontSize:13},
+  miniLauncherList:{...shape.panel,marginTop:5,borderRadius:14,padding:5,gap:4},
+  miniLauncherItem:{paddingVertical:9,paddingHorizontal:12,backgroundColor:color.parchmentLight,borderRadius:10,borderWidth:1,borderColor:color.parchmentEdge},
   miniTabs:{flexDirection:'row',gap:6,paddingVertical:7,paddingHorizontal:6,alignItems:'center'},
-  miniTab:{borderColor:'#f0b22e',borderWidth:2.5,borderBottomWidth:4.5,borderBottomColor:'#c27f12',backgroundColor:'#fff5d8',shadowColor:'#3b2a0c',shadowOpacity:0.3,shadowRadius:3,shadowOffset:{width:0,height:2},elevation:4,overflow:'hidden',paddingHorizontal:12,paddingVertical:7,borderRadius:16,minHeight:38,justifyContent:'center'},
-  miniTabActive:{backgroundColor:'#2c93de',borderColor:'#f7c742',borderBottomColor:'#b97a0f'},
+  miniTab:{...shape.chip,paddingHorizontal:12,paddingVertical:7,minHeight:38,justifyContent:'center'},
+  miniTabActive:{...shape.chipActive},
   miniGameContent:{alignItems:'center',gap:12,padding:12},
   glowGrid:{flexDirection:'row',flexWrap:'wrap',width:252,justifyContent:'center',gap:6},
-  glowTile:{width:56,height:56,borderRadius:13,borderWidth:2,borderColor:'#d8ac63',backgroundColor:'#f9e5b8',alignItems:'center',justifyContent:'center'},
+  glowTile:{width:56,height:56,borderRadius:12,borderWidth:2,borderColor:color.parchmentEdge,backgroundColor:color.parchmentLight,alignItems:'center',justifyContent:'center'},
   glowSymbol:{fontSize:30},
-  glowForest:{width:310,maxWidth:'100%',height:340,borderRadius:18,overflow:'hidden',borderWidth:3,borderColor:'#a18451',backgroundColor:'#9fca94'},
+  glowForest:{width:310,maxWidth:'100%',height:340,borderRadius:16,overflow:'hidden',borderWidth:2,borderColor:color.rim,backgroundColor:'#9fca94'},
   glowForestSpot:{position:'absolute',width:43,height:43,alignItems:'center',justifyContent:'center'},
   hiddenChecklist:{width:'100%',flexDirection:'row',flexWrap:'wrap',gap:5,justifyContent:'center'},
   hiddenRoomPicker:{flexDirection:'row',justifyContent:'center',gap:6,flexWrap:'wrap'},
-  hiddenRoomTab:{paddingVertical:6,paddingHorizontal:9,backgroundColor:'#ffe8b6',borderWidth:1.5,borderColor:'#d7ab60',borderRadius:12},
-  hiddenRoomTabActive:{backgroundColor:'#bee7ce',borderColor:'#568e77'},
-  hiddenListItem:{fontSize:11,fontWeight:'800',color:'#513f31',backgroundColor:'#fff5d8',paddingHorizontal:8,paddingVertical:5,borderRadius:12},
-  hiddenListFound:{color:'#247a4b',textDecorationLine:'line-through',backgroundColor:'#d1f1d4'},
+  hiddenRoomTab:{...shape.chip,paddingVertical:6,paddingHorizontal:9},
+  hiddenRoomTabActive:{...shape.chipActive},
+  hiddenListItem:{fontSize:11,fontFamily:font.bold,color:color.ink,backgroundColor:color.parchmentLight,paddingHorizontal:8,paddingVertical:5,borderRadius:10,overflow:'hidden'},
+  hiddenListFound:{color:color.moss,textDecorationLine:'line-through',backgroundColor:'#dfe6c6'},
   hiddenScene:{maxWidth:'100%',borderRadius:18,overflow:'hidden',borderWidth:3,borderColor:'#b78c55',backgroundColor:'#c9e2b8'},
   hiddenCanvas:{width:330,height:470},
   hiddenFullscreen:{position:'absolute',top:0,right:0,bottom:0,left:0,zIndex:50,elevation:20,backgroundColor:'#2d382b'},
   hiddenFullscreenScene:{position:'absolute',top:0,right:0,bottom:0,left:0,overflow:'hidden'},
-  hiddenFullscreenTop:{position:'absolute',left:8,right:8,top:38,gap:7,padding:8,borderRadius:16,backgroundColor:'#fff2d4e8'},
+  hiddenFullscreenTop:{...shape.panel,position:'absolute',left:8,right:8,top:38,gap:7,padding:8,borderRadius:16},
   hiddenFullscreenHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:5},
-  hiddenFullscreenTitle:{fontSize:17,fontWeight:'900',color:'#31505a',flexShrink:1},
-  hiddenFullscreenButton:{borderRadius:12,borderWidth:1.5,borderColor:'#ac874e',backgroundColor:'#f8e1ae',minHeight:38,paddingHorizontal:12,justifyContent:'center',alignItems:'center'},
-  hiddenFullscreenButtonText:{fontSize:12,fontWeight:'900',color:'#355965'},
-  hiddenFullscreenBottom:{position:'absolute',bottom:20,left:8,right:8,borderRadius:16,backgroundColor:'#fff2d4eb',padding:8,gap:5},
-  hiddenFullscreenHint:{color:'#385b60',fontSize:11,fontWeight:'800',textAlign:'center',flexShrink:1},
+  hiddenFullscreenTitle:{fontSize:18,fontFamily:font.title,color:color.ink,flexShrink:1},
+  hiddenFullscreenButton:{...shape.chip,minHeight:38,paddingHorizontal:12,justifyContent:'center',alignItems:'center'},
+  hiddenFullscreenButtonText:{...shape.chipText},
+  hiddenFullscreenBottom:{...shape.panel,position:'absolute',bottom:20,left:8,right:8,borderRadius:16,padding:8,gap:5},
+  hiddenFullscreenHint:{color:color.inkSoft,fontSize:12,fontFamily:font.bold,textAlign:'center',flexShrink:1},
   hiddenZoomControls:{width:'100%',flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8},
-  hiddenZoomButton:{width:42,height:38,borderRadius:12,backgroundColor:'#bfe8d0',borderColor:'#568b78',borderWidth:2,alignItems:'center',justifyContent:'center'},
-  hiddenZoomGlyph:{color:'#275c50',fontSize:25,fontWeight:'900',lineHeight:29},
+  hiddenZoomButton:{...shape.chip,width:44,height:40,alignItems:'center',justifyContent:'center'},
+  hiddenZoomGlyph:{color:color.moss,fontSize:25,fontFamily:font.bold,lineHeight:29},
   hiddenSpot:{position:'absolute',width:38,height:38,alignItems:'center',justifyContent:'center'},
   hiddenSymbol:{fontSize:16,textShadowColor:'#342b22a0',textShadowRadius:3},
   hiddenSymbolFound:{opacity:0.65},
-  hiddenCheck:{position:'absolute',right:0,bottom:0,color:'#27713e',fontWeight:'900',fontSize:15,backgroundColor:'#eaffde',borderRadius:12},
+  hiddenCheck:{position:'absolute',right:0,bottom:0,color:color.onMoss,fontFamily:font.bold,fontSize:13,backgroundColor:color.moss,borderRadius:10,paddingHorizontal:3,overflow:'hidden'},
   modePicker:{gap:5,paddingVertical:2,paddingHorizontal:3},
-  modeButton:{borderColor:'#f0b22e',borderWidth:2.5,borderBottomWidth:4.5,borderBottomColor:'#c27f12',backgroundColor:'#fff5d8',shadowColor:'#3b2a0c',shadowOpacity:0.3,shadowRadius:3,shadowOffset:{width:0,height:2},elevation:4,overflow:'hidden',borderRadius:14,paddingHorizontal:10,paddingVertical:8,minWidth:113},
-  modeButtonActive:{backgroundColor:'#2c93de',borderColor:'#f7c742',borderBottomColor:'#b97a0f'},
+  modeButton:{...shape.chip,paddingHorizontal:10,paddingVertical:7,minWidth:113},
+  modeButtonActive:{...shape.chipActive},
   modeButtonLocked:{opacity:0.58},
-  modeText:{fontWeight:'900',fontSize:12,color:'#31525b',textAlign:'center'},
-  modeSmall:{fontWeight:'700',fontSize:11,color:'#6c5b42',textAlign:'center'},
+  modeText:{...shape.chipText,textAlign:'center'},
+  modeSmall:{fontFamily:font.body,fontSize:11,color:color.inkSoft,textAlign:'center'},
   settingRow:{flexDirection:'row',gap:8,justifyContent:'center'},
   statGrid:{flexDirection:'row',flexWrap:'wrap',justifyContent:'flex-start',width:'100%',marginVertical:8},
-  statCell:{width:'33.3%',alignItems:'center',paddingVertical:6},statValue:{fontSize:20,fontWeight:'900',color:'#1c5663'},
+  statCell:{width:'33.3%',alignItems:'center',paddingVertical:6},
+  statValue:{fontSize:22,fontFamily:font.bold,color:color.ink},
   dayCell:{width:'14.28%',height:34,alignItems:'center',justifyContent:'center',borderRadius:17},
-  daySolved:{backgroundColor:'#bfe3b4'},dayToday:{borderWidth:2,borderColor:'#d79a32'},
-  backChoice:{alignItems:'center',padding:5,borderRadius:12,borderWidth:2,borderColor:'#ddbf83',backgroundColor:'#fff2d3'},
-  backChoiceActive:{borderColor:'#f0b22e',backgroundColor:'#d9efff',borderWidth:3},
+  daySolved:{backgroundColor:'#cfdcb0'},
+  dayToday:{borderWidth:2,borderColor:color.moss},
+  backChoice:{alignItems:'center',padding:5,borderRadius:12,borderWidth:2,borderColor:color.parchmentEdge,backgroundColor:color.parchmentLight},
+  backChoiceActive:{borderColor:color.moss,borderWidth:3},
   classicBack:{backgroundColor:'#31688b',borderRadius:7,borderWidth:4,borderColor:'#fffaf0'},
-  brandIcon:{width:88,height:88,borderRadius:22,borderWidth:3,borderColor:'#f7d987'},
-  brandTitle:{fontSize:20,fontWeight:'900',color:'#285563'},
-  gloss:{position:'absolute',top:2,left:6,right:6,height:'42%',borderRadius:10,backgroundColor:'#ffffff59'},
+  brandIcon:{width:76,height:76,borderRadius:20,borderWidth:2,borderColor:color.rim},
+  brandTitle:{fontSize:20,fontFamily:font.title,color:color.inkSoft},
   pressed:{transform:[{scale:0.95},{translateY:1}]},
-  activeText:{color:'#ffffff',textShadowColor:'#15466e',textShadowRadius:2,textShadowOffset:{width:0,height:1}},
+  activeText:{...shape.chipTextActive},
   flyingCard:{borderRadius:7,backgroundColor:'#fff9ed',shadowColor:'#0b1d1a',shadowOpacity:0.45,shadowRadius:10,shadowOffset:{width:0,height:8},elevation:18},
   hintRing:{position:'absolute',borderRadius:13,borderWidth:4,borderColor:'#ffde66',backgroundColor:'#fff3a028',shadowColor:'#fff7b1',shadowOpacity:0.95,shadowRadius:14,elevation:12},
-  victory:{position:'absolute',top:'27%',left:12,right:12,zIndex:30,alignItems:'center',backgroundColor:'#fff3dff0',borderWidth:4,borderColor:'#eabf5f',borderRadius:24,padding:16,shadowColor:'#ffd36c',shadowOpacity:0.7,shadowRadius:18},
-  victoryStars:{fontSize:18,fontWeight:'900',color:'#b68727',textAlign:'center',marginVertical:3},
-  victoryText:{fontSize:28,fontWeight:'900',color:'#8c6220'},victorySubtitle:{fontSize:15,fontWeight:'700',color:'#35695c'},
-  root:{flex:1,backgroundColor:'#f5ecd8'},garden:{flex:1,overflow:'hidden'},
-  hud:{position:'absolute',top:14,left:16,right:16,height:92,backgroundColor:'#fff1cfef',borderRadius:23,borderWidth:4,borderColor:'#e5af55',shadowColor:'#4a2b17',shadowOpacity:0.3,shadowRadius:8,elevation:7},hudText:{position:'absolute',top:11,left:18,right:18},
-  title:{fontSize:23,fontWeight:'900',color:'#1c5663',textShadowColor:'#fffaf0',textShadowRadius:2},gardenTools:{position:'absolute',bottom:8,alignSelf:'center',maxWidth:'96%',alignItems:'center',backgroundColor:'#fff4d9f5',padding:7,borderRadius:20,borderWidth:3,borderColor:'#e8b95f',gap:6,shadowColor:'#382b18',shadowRadius:8,shadowOpacity:0.28,elevation:6},decorButton:{minWidth:82,alignItems:'center',padding:4,backgroundColor:'#ffe6b0',borderRadius:13,borderWidth:2,borderColor:'#d9af64'},
-  placedPicker:{alignItems:'center',gap:2},placedPickerLabel:{fontSize:12,fontWeight:'800',color:'#285563'},placedChip:{minHeight:34,paddingHorizontal:10,justifyContent:'center',borderRadius:12,backgroundColor:'#fff6dd',borderWidth:2,borderColor:'#cfa15e'},placedChipActive:{backgroundColor:'#bfe9ad',borderColor:'#38885d'},placedChipText:{fontSize:12,fontWeight:'800',color:'#35524d'},
-  boardTitle:{fontSize:23,fontWeight:'800',textAlign:'center',color:'#fbeccf',textShadowColor:'#172a18',textShadowRadius:5,textShadowOffset:{width:0,height:2}},
-  boardMeta:{color:'#fff1d5',textAlign:'center',fontWeight:'800',marginTop:5,alignSelf:'center',backgroundColor:'#183b34d8',borderWidth:1.5,borderColor:'#e4c586',borderRadius:12,paddingHorizontal:10,paddingVertical:2,overflow:'hidden'},boardInfo:{marginVertical:3,textAlign:'center',color:'#f8e8c5',fontWeight:'700',fontSize:12},
+  victory:{...shape.panel,position:'absolute',top:'27%',left:12,right:12,zIndex:30,alignItems:'center',borderRadius:20,padding:16},
+  victoryStars:{fontSize:16,fontFamily:font.bold,color:color.moss,textAlign:'center',marginVertical:3},
+  victoryText:{fontSize:30,fontFamily:font.title,color:color.ink},
+  victorySubtitle:{fontSize:15,fontFamily:font.body,color:color.inkSoft,textAlign:'center'},
+  root:{flex:1,backgroundColor:color.parchment},
+  garden:{flex:1,overflow:'hidden'},
+  hud:{...shape.panel,position:'absolute',top:14,left:16,right:16,height:92},
+  hudText:{position:'absolute',top:11,left:18,right:18},
+  title:{fontSize:26,fontFamily:font.title,color:color.ink,textAlign:'center'},
+  gardenTools:{...shape.panel,position:'absolute',bottom:8,alignSelf:'center',maxWidth:'96%',alignItems:'center',padding:7,gap:6},
+  decorButton:{minWidth:82,alignItems:'center',padding:4,backgroundColor:color.parchmentLight,borderRadius:12,borderWidth:2,borderColor:color.parchmentEdge},
+  placedPicker:{alignItems:'center',gap:2},
+  placedPickerLabel:{fontSize:12,fontFamily:font.bold,color:color.inkSoft},
+  placedChip:{...shape.chip,minHeight:34,paddingHorizontal:10,justifyContent:'center'},
+  placedChipActive:{...shape.chipActive},
+  placedChipText:{...shape.chipText},
+  boardTitle:{fontSize:22,fontFamily:font.title,textAlign:'center',color:color.ink,alignSelf:'center',backgroundColor:color.parchment,borderWidth:2,borderColor:color.rim,borderRadius:12,paddingHorizontal:18,paddingVertical:3,overflow:'hidden'},
+  boardMeta:{color:color.parchment,textAlign:'center',fontFamily:font.bold,fontSize:12,marginTop:6,alignSelf:'center',backgroundColor:'#2a1b10cc',borderRadius:12,paddingHorizontal:12,paddingVertical:2,overflow:'hidden'},
+  boardInfo:{marginVertical:3,textAlign:'center',color:color.parchment,fontFamily:font.bold,fontSize:12},
   feedbackMessage:{paddingHorizontal:9,borderRadius:9},
-  invalidMessage:{backgroundColor:'#704533b8',borderWidth:1,borderColor:'#dbb385'},
-  illustratedPanel:{backgroundColor:'#fff1cfef',borderRadius:24,borderWidth:4,borderColor:'#dfad55',shadowColor:'#49351f',shadowRadius:15,shadowOpacity:0.32,elevation:7,padding:5},settingsPanel:{alignItems:'center',width:'100%',maxWidth:380,padding:18,gap:10},sectionHeader:{alignItems:'center',width:'100%',maxWidth:420,padding:14,borderRadius:20,backgroundColor:'#fff1cfef',borderWidth:3,borderColor:'#dfad55'},panelCaption:{color:'#285563',fontSize:14,fontWeight:'800',textAlign:'center'},
-  nav:{height:96,flexDirection:'row',backgroundColor:'#fff1d6',alignItems:'center',paddingHorizontal:6,paddingBottom:18,borderTopWidth:4,borderTopColor:'#d5a14c',shadowColor:'#49341f',shadowOpacity:0.22,shadowRadius:5,elevation:9},
-  tab:{flex:1,justifyContent:'center',alignItems:'center',gap:1,paddingTop:3},selected:{backgroundColor:'#fce3a6'},
-  activeIcon:{transform:[{scale:1.1}]},inactiveIcon:{opacity:0.86},tabIcon:{width:38,height:40},activeLabel:{color:'#123f71',fontWeight:'900'},
-  tabText:{fontSize:11,color:'#604d30',fontWeight:'700'},
-  tabBadge:{position:'absolute',top:-2,right:-8,minWidth:18,height:18,borderRadius:9,paddingHorizontal:4,alignItems:'center',justifyContent:'center',backgroundColor:'#c6384b',borderWidth:1.5,borderColor:'#fff6dd'},
-  tabBadgeText:{color:'#fff',fontSize:10,fontWeight:'900'},
-  board:{flex:1},boardContent:{paddingHorizontal:6,paddingTop:12,paddingBottom:10},piles:{flexDirection:'row',justifyContent:'space-between',marginTop:15},
+  invalidMessage:{backgroundColor:color.berry,borderWidth:1,borderColor:color.parchmentEdge},
+  illustratedPanel:{...shape.panel,padding:5},
+  settingsPanel:{alignItems:'center',width:'100%',maxWidth:380,padding:18,gap:10},
+  sectionHeader:{...shape.panel,alignItems:'center',width:'100%',maxWidth:420,padding:14},
+  panelCaption:{color:color.inkSoft,fontSize:14,fontFamily:font.body,textAlign:'center'},
+  nav:{height:96,flexDirection:'row',backgroundColor:color.wood,alignItems:'center',paddingHorizontal:6,paddingBottom:18,borderTopWidth:3,borderTopColor:color.woodEdge,shadowColor:color.shadow,shadowOpacity:0.35,shadowRadius:6,elevation:9},
+  tab:{flex:1,justifyContent:'center',alignItems:'center',gap:1,paddingVertical:3,borderRadius:14},
+  selected:{backgroundColor:color.parchmentDeep,borderColor:color.moss},
+  activeIcon:{transform:[{scale:1.1}]},
+  inactiveIcon:{opacity:0.86},
+  tabIcon:{width:38,height:40},
+  activeLabel:{color:color.ink},
+  tabText:{fontSize:11,color:color.inkSoft,fontFamily:font.bold,textAlign:'center'},
+  tabBadge:{position:'absolute',top:-2,right:-8,minWidth:18,height:18,borderRadius:9,paddingHorizontal:4,alignItems:'center',justifyContent:'center',backgroundColor:color.berry,borderWidth:1.5,borderColor:color.parchment},
+  tabBadgeText:{color:'#fff',fontSize:10,fontFamily:font.bold},
+  board:{flex:1},
+  boardContent:{paddingHorizontal:6,paddingTop:12,paddingBottom:10},
+  piles:{flexDirection:'row',justifyContent:'space-between',marginTop:15},
   bottomControls:{width:'100%',alignItems:'center'},
   wideBottomControls:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:6},
   bottomPiles:{flexDirection:'row',width:'100%',justifyContent:'space-around',alignItems:'center',gap:4},
   wideBottomPiles:{width:'55%'},
-  solitaireDock:{paddingHorizontal:5,paddingTop:6,paddingBottom:4,alignItems:'center',backgroundColor:'#183b34e8',borderTopWidth:3,borderTopColor:'#f0b22e',borderTopLeftRadius:20,borderTopRightRadius:20},
+  solitaireDock:{paddingHorizontal:5,paddingTop:6,paddingBottom:4,alignItems:'center',backgroundColor:color.wood,borderTopWidth:3,borderTopColor:color.woodEdge,borderTopLeftRadius:20,borderTopRightRadius:20},
   compactActions:{flexDirection:'row',width:'100%',justifyContent:'space-evenly',alignItems:'center',gap:4,marginTop:4},
   wideCompactActions:{width:'44%',marginTop:0},
-  iconAction:{flex:1,maxWidth:92,minHeight:48,alignItems:'center',justifyContent:'center',borderColor:'#f0b22e',borderWidth:2.5,borderBottomWidth:4.5,borderBottomColor:'#c27f12',backgroundColor:'#fff5d8',shadowColor:'#3b2a0c',shadowOpacity:0.3,shadowRadius:3,shadowOffset:{width:0,height:2},elevation:4,overflow:'hidden',borderRadius:16,paddingVertical:2},
+  iconAction:{...shape.chip,flex:1,maxWidth:92,minHeight:50,alignItems:'center',justifyContent:'center',paddingVertical:2},
   iconActionDisabled:{opacity:0.38},
-  iconActionGlyph:{fontSize:23,lineHeight:25,color:'#1f75c2',fontWeight:'900',textShadowColor:'#ffffff',textShadowRadius:2,textShadowOffset:{width:0,height:1}},
-  iconActionLabel:{fontSize:11,color:'#5a3e16',fontWeight:'900'},
-  drawZone:{backgroundColor:'#71532ca3',borderWidth:1.5,borderColor:'#f0ce89',borderRadius:13,padding:3,shadowColor:'#e7bb70',shadowOpacity:0.25,shadowRadius:4},
-  foundationZone:{backgroundColor:'#20554eaf',borderWidth:1.5,borderColor:'#a6dbbf',borderRadius:13,padding:3,shadowColor:'#9dd6bb',shadowOpacity:0.25,shadowRadius:4,alignSelf:'center'},
+  iconActionGlyph:{fontSize:22,lineHeight:25,color:color.moss,fontFamily:font.bold},
+  iconActionLabel:{...shape.chipText,fontSize:11},
+  drawZone:{backgroundColor:'#00000033',borderWidth:1.5,borderColor:color.parchmentEdge,borderRadius:12,padding:3},
+  foundationZone:{backgroundColor:'#00000033',borderWidth:1.5,borderColor:color.parchmentEdge,borderRadius:12,padding:3,alignSelf:'center'},
   zoneLabels:{flexDirection:'row',gap:5,justifyContent:'space-around'},
   zoneCards:{flexDirection:'row',gap:5,justifyContent:'center'},
-  zoneLabel:{fontSize:11,fontWeight:'900',color:'#fff3c9',textAlign:'center',letterSpacing:0.5,marginBottom:1,textShadowColor:'#132c25',textShadowRadius:4},
+  zoneLabel:{fontSize:10,fontFamily:font.bold,color:'#e6cf9c',textAlign:'center',letterSpacing:0.3,marginBottom:1},
   columnCount:{position:'absolute',top:3,right:3,minWidth:24,height:24,paddingHorizontal:4,borderRadius:12,alignItems:'center',justifyContent:'center',backgroundColor:'#174f5b',borderWidth:2,borderColor:'#ffe3a3',elevation:4},
   collapsedCount:{position:'absolute',top:2,right:2,minWidth:24,height:22,paddingHorizontal:4,borderRadius:11,alignItems:'center',justifyContent:'center',backgroundColor:'#8a5a1c',borderWidth:1.5,borderColor:'#ffe3a3',elevation:4},
   chosenCard:{borderWidth:3,borderColor:'#ffde66',borderRadius:8,backgroundColor:'#ffde6630',shadowColor:'#ffe680',shadowOpacity:0.9,shadowRadius:10,elevation:8},
-  columnCountText:{color:'#fff8db',fontSize:12,fontWeight:'900'},
-  slot:{borderRadius:8,alignItems:'center',justifyContent:'center'},emptySlot:{borderRadius:9,backgroundColor:'#194b47a8',borderWidth:2,borderColor:'#d7b775',shadowColor:'#091b1e',shadowOpacity:0.2,shadowRadius:3},emptyMark:{position:'absolute',fontSize:20,color:'#fff5d4',fontWeight:'900'},
-  rank:{position:'absolute',top:5,left:4,fontWeight:'800',fontSize:12},info:{marginVertical:15,textAlign:'center',color:'#65573d'},
-  actions:{flexDirection:'row',gap:7,justifyContent:'center',flexWrap:'wrap'},button:{padding:12,minHeight:44,backgroundColor:'#e9d6aa',borderRadius:9},
-  questList:{alignItems:'center',padding:18,gap:14},quest:{width:'100%',maxWidth:420,minHeight:154,alignItems:'center',backgroundColor:'#fff3d6f5',borderRadius:21,borderWidth:4,borderColor:'#e0ab52',shadowColor:'#49351f',shadowRadius:9,shadowOpacity:0.28,elevation:5},questInner:{width:'100%',alignItems:'center',padding:17},
-  questTitle:{fontSize:20,fontWeight:'900',color:'#205667'},
+  columnCountText:{color:'#fff8db',fontSize:12,fontFamily:font.bold},
+  slot:{borderRadius:8,alignItems:'center',justifyContent:'center'},
+  emptySlot:{borderRadius:9,backgroundColor:'#194b47a8',borderWidth:2,borderColor:'#d7b775',shadowColor:'#091b1e',shadowOpacity:0.2,shadowRadius:3},
+  emptyMark:{position:'absolute',fontSize:20,color:'#fff5d4',fontFamily:font.bold},
+  rank:{position:'absolute',top:5,left:4,fontFamily:font.bold,fontSize:12},
+  info:{marginVertical:12,textAlign:'center',color:color.inkSoft,fontFamily:font.body},
+  actions:{flexDirection:'row',gap:7,justifyContent:'center',flexWrap:'wrap'},
+  button:{padding:12,minHeight:44,backgroundColor:color.parchmentDeep,borderRadius:9},
+  questList:{alignItems:'center',padding:18,gap:14},
+  quest:{...shape.panel,width:'100%',maxWidth:420,minHeight:150,alignItems:'center'},
+  questInner:{width:'100%',alignItems:'center',padding:17},
+  questTitle:{fontSize:21,fontFamily:font.title,color:color.ink,textAlign:'center'},
   questTabs:{flexDirection:'row',gap:5,justifyContent:'center',flexWrap:'wrap'},
-  questTab:{borderColor:'#f0b22e',borderWidth:2.5,borderBottomWidth:4.5,borderBottomColor:'#c27f12',backgroundColor:'#fff5d8',shadowColor:'#3b2a0c',shadowOpacity:0.3,shadowRadius:3,shadowOffset:{width:0,height:2},elevation:4,overflow:'hidden',borderRadius:16,padding:10},
-  questTabActive:{backgroundColor:'#2c93de',borderColor:'#f7c742',borderBottomColor:'#b97a0f'},
-  questProgress:{height:14,width:'100%',maxWidth:320,backgroundColor:'#dcc9a1',borderRadius:9,borderWidth:2,borderColor:'#b99559',overflow:'hidden'},
-  questProgressFill:{height:'100%',backgroundColor:'#7bbd80',borderRadius:8},
-  questStatus:{color:'#5e5639',fontWeight:'800',marginTop:9,textAlign:'center'},
-  bonusOverlay:{position:'absolute',top:'28%',left:18,right:18,alignItems:'center',justifyContent:'center',backgroundColor:'#fff0c6f5',borderRadius:24,borderWidth:4,borderColor:'#f3c95b',padding:20,zIndex:200,elevation:30},
+  questTab:{...shape.chip,padding:10},
+  questTabActive:{...shape.chipActive},
+  questProgress:{height:12,width:'100%',maxWidth:320,backgroundColor:color.parchmentDeep,borderRadius:9,overflow:'hidden'},
+  questProgressFill:{height:'100%',backgroundColor:color.moss,borderRadius:9},
+  questStatus:{color:color.inkSoft,fontFamily:font.bold,marginTop:9,textAlign:'center'},
+  bonusOverlay:{...shape.panel,position:'absolute',top:'28%',left:18,right:18,alignItems:'center',justifyContent:'center',borderRadius:20,padding:20,zIndex:200,elevation:30},
   bonusStar:{fontSize:35,textAlign:'center'},
-  bonusCaption:{fontSize:20,fontWeight:'900',color:'#806025',textAlign:'center'},
-  notice:{position:'absolute',left:12,right:12,zIndex:60,elevation:25,minHeight:48,borderRadius:12,backgroundColor:'#fff7e5',borderWidth:1,borderColor:'#c8a16b',paddingHorizontal:10},
+  bonusCaption:{fontSize:22,fontFamily:font.title,color:color.ink,textAlign:'center'},
+  notice:{...shape.panel,position:'absolute',left:12,right:12,zIndex:60,elevation:25,minHeight:48,borderRadius:12,paddingHorizontal:10},
+  navActive:{backgroundColor:color.parchment,borderWidth:2,borderColor:color.woodEdge},
+  navText:{fontSize:11,color:color.parchment,fontFamily:font.bold},
+  hudGlow:{fontFamily:font.bold,fontSize:15,color:color.moss},
 });

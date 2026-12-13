@@ -3,6 +3,7 @@ import {Image,StyleSheet,Text,Pressable,View} from 'react-native';
 import type {MemoryGame} from '../../src/domain/minigames/memory';
 import {memoryPairCount,memoryWon} from '../../src/domain/minigames/memory';
 import {CozyButton} from './CozyButton';
+import {color,font} from './theme';
 
 const avatars=[
   require('../assets/illustrations/memory-animal-0.webp'),require('../assets/illustrations/memory-animal-1.webp'),
@@ -28,7 +29,7 @@ export function MemoryBoard({game,onFlip,onNew,landscape=false}:{game:MemoryGame
         {visible?<Image source={avatars[kind]} resizeMode="contain" style={{width:tileWidth-5,height:tileHeight-6}}/>:<Image source={cardBack} resizeMode="stretch" style={{width:tileWidth-5,height:tileHeight-5}}/>}
       </Pressable>;
     })}</View>
-    {won?<Text style={styles.title}>Alle par fundet! ✨ +5 Lysglimt</Text>:<Text style={styles.caption}>Vend to kort ad gangen</Text>}
+    {won?<Text style={styles.title}>Alle par fundet! +5 Lysglimt ✦</Text>:<Text style={styles.caption}>Vend to kort ad gangen</Text>}
     <CozyButton label={won&&game.level<4?'Næste niveau':'Nyt vendespil'} wide onPress={onNew}/>
   </View>;
 }
@@ -36,10 +37,10 @@ const styles=StyleSheet.create({
   landscapeWrap:{paddingVertical:6,gap:7},landscapeGrid:{width:310},
   landscapeTile:{width:73,height:78},landscapeBack:{width:68,height:74},landscapeAnimal:{width:66,height:70},
   wrap:{alignItems:'center',paddingVertical:22,paddingHorizontal:12,gap:15},
-  title:{fontSize:23,fontWeight:'900',color:'#19465b',textAlign:'center'},
-  caption:{fontSize:14,fontWeight:'700',color:'#6b5135',textAlign:'center'},
+  title:{fontSize:26,fontFamily:font.title,color:color.ink,textAlign:'center'},
+  caption:{fontSize:14,fontFamily:font.body,color:color.inkSoft,textAlign:'center'},
   grid:{maxWidth:'100%',flexDirection:'row',flexWrap:'wrap',justifyContent:'center',gap:6},
-  tile:{width:55,height:72,borderRadius:12,alignItems:'center',justifyContent:'center',backgroundColor:'#fff0d4',borderWidth:2,borderColor:'#dbb66d',shadowColor:'#49331a',shadowOpacity:0.32,shadowRadius:5,elevation:4},
+  tile:{width:55,height:72,borderRadius:12,alignItems:'center',justifyContent:'center',backgroundColor:color.parchmentLight,borderWidth:2,borderColor:color.parchmentEdge,shadowColor:color.shadow,shadowOpacity:0.32,shadowRadius:5,elevation:4},
   back:{width:50,height:68},animal:{width:50,height:62},
-  matched:{backgroundColor:'#dcf5c7',borderColor:'#80b968'},
+  matched:{backgroundColor:'#dfe6c6',borderColor:color.moss},
 });
