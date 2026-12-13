@@ -61,6 +61,7 @@ type Screen = 'garden' | 'cards' | 'mini' | 'quests' | 'settings';
 type Source = {kind:'waste' | 'tableau' | 'foundation'; from:number; at:number};
 type MeasuredElement={measureInWindow:(callback:(x:number,y:number,width:number,height:number)=>void)=>void};
 type Rect={x:number;y:number;width:number;height:number};
+const PAUSE_HINT_MS=4500;
 type CardFlight={card:Card;run:Card[];faceUp:boolean;mode:'hint'|'finish'|'move';toFoundation:boolean;from:Rect;dx:number;dy:number};
 type DragVisual={id:string;card:Card;run:Card[];x:number;y:number};
 function measure(element:MeasuredElement|null|undefined):Promise<Rect|null>{
@@ -571,9 +572,11 @@ export default function App() {
     setPat(after);
     if(stuckPatience(after))setMessage('Ingen nye træk. Fortryd eller start et nyt spil.');
   }
-  function patienceHintNow(){
+  /** free: the quiet hint shown after a pause, which costs no points and shows no message. */
+  function patienceHintNow(free=false){
     if(!pat)return;
     const next=hintPatience(pat);
+    if(free){setPatienceHint(next);return;}
     if(!next){setMessage('Ingen nye træk');return;}
     setAssists({...assists,hints:assists.hints+1});setPatienceHint(next);
     setMessage(next.from===next.to?'Vend et kort fra bunken':'Prøv de markerede kort');
@@ -589,8 +592,9 @@ export default function App() {
     setFreecell(after);
     if(freeCell.isStuck(after))setMessage('Ingen træk tilbage. Fortryd eller start et nyt spil.');
   }
-  function freecellHintNow(){
+  function freecellHintNow(free=false){
     const next=freeCell.hint(freecell);
+    if(free){setFreecellHint(next);return;}
     if(!next){setMessage('Ingen lovlige træk');return;}
     setAssists({...assists,hints:assists.hints+1});setFreecellHint(next);
     setMessage(next.to.kind==='foundation'?'Læg kortet på en grundbunke':next.to.kind==='cell'?'Læg kortet i en fri celle':`Flyt ${next.count>1?`${next.count} kort`:'kortet'} til kolonne ${next.to.index+1}`);
@@ -804,9 +808,14 @@ export default function App() {
   }
   useEffect(()=>{
     if(!settings.autoHints||screen!=='cards'||klondikeOff||autoRunning||draggingCard||isWon(game))return;
-    const timer=setTimeout(()=>showHint(),9000);
+    const timer=setTimeout(()=>showHint(),PAUSE_HINT_MS);
     return ()=>clearTimeout(timer);
   },[game,screen,settings.autoHints,autoRunning,draggingCard,klondikeOff]);
+  useEffect(()=>{
+    if(!settings.autoHints||screen!=='cards'||play.won||(pat?patienceHint:freecellActive?freecellHint:true))return;
+    const timer=setTimeout(()=>pat?patienceHintNow(true):freecellHintNow(true),PAUSE_HINT_MS);
+    return ()=>clearTimeout(timer);
+  },[pat,freecell,freecellActive,screen,settings.autoHints,patienceHint,freecellHint]);
   return <ImageBackground source={screen==='cards'?solitaireTable:gardenIllustrations[screen==='garden'?gardenScene:actualSeason]} resizeMode="cover" style={[styles.root,{paddingTop:insets.top,paddingLeft:insets.left},landscape&&styles.landscapeRoot]}>
     <StatusBar style={screen==='cards'||(screen==='mini'&&miniKind==='hidden')?'light':'dark'}/>
     {screen === 'garden' ? <View style={styles.garden} onLayout={event=>{
@@ -927,11 +936,11 @@ export default function App() {
       <View style={[styles.compactActions,wideLandscapeDock&&styles.wideCompactActions]}>
         {(pat?[
           {icon:'↶',label:'Fortryd',disabled:pat.history.length===0,onPress:()=>{setAssists({...assists,undos:assists.undos+1});setPatienceHint(null);setPat(undoPatience(pat));}},
-          {icon:'✧',label:'Tip',disabled:false,onPress:patienceHintNow},
+          {icon:'✧',label:'Tip',disabled:false,onPress:()=>patienceHintNow()},
           {icon:'↻',label:'Nyt spil',disabled:false,onPress:()=>confirmNewGame(()=>startPatience(pat.variant))},
         ]:freecellActive?[
           {icon:'↶',label:'Fortryd',disabled:freecell.history.length===0,onPress:()=>{setAssists({...assists,undos:assists.undos+1});setFreecellHint(null);setFreecell(freeCell.undo(freecell));}},
-          {icon:'✧',label:'Tip',disabled:false,onPress:freecellHintNow},
+          {icon:'✧',label:'Tip',disabled:false,onPress:()=>freecellHintNow()},
           {icon:'↻',label:'Nyt spil',disabled:false,onPress:()=>confirmNewGame(startFreeCell)},
         ]:[
           {icon:'↶',label:'Fortryd',disabled:game.history.length===0,onPress:undoMove},
@@ -1028,7 +1037,7 @@ export default function App() {
         <Text style={styles.info}>Let: kan vindes uden planlægning (+15 ✨). Normal: blandet. Svær: kræver planlægning (+30 ✨).</Text>
         <Text style={styles.panelCaption}>Vis tid og point under spillet</Text>
         <CozyButton wide label={settings.showClock?'✓ Vises':'Skjult'} secondary={!settings.showClock} onPress={()=>setSettings(current=>({...current,showClock:!current.showClock}))}/>
-        <Text style={styles.panelCaption}>Trækhjælp (diskret pulsering og flyvende kort)</Text>
+        <Text style={styles.panelCaption}>Vis næste træk efter 4-5 sekunders pause (gratis)</Text>
         <CozyButton wide label={settings.autoHints?'✓ Aktiveret':'Deaktiveret'} secondary={!settings.autoHints} onPress={()=>setSettings(current=>({...current,autoHints:!current.autoHints}))}/>
         <Text style={styles.panelCaption}>Animationshastighed</Text>
         <View style={styles.settingRow}>{([{id:'calm',label:'Rolig'},{id:'normal',label:'Normal'},{id:'fast',label:'Hurtig'}] as const).map(option=><CozyButton key={option.id} compact label={option.label} secondary={settings.animationSpeed!==option.id} onPress={()=>setSettings(current=>({...current,animationSpeed:option.id}))}/>)}</View>
